@@ -440,6 +440,9 @@ const normalizeOptionalText = (value) => {
 const resolveDelegatedFetchRequest = (executionContext) => {
   const providerGraphDomainId = normalizeOptionalText(executionContext?.providerGraphDomainId);
   const providerGraphAppId = normalizeOptionalText(executionContext?.providerGraphAppId);
+  if (Boolean(providerGraphDomainId) !== Boolean(providerGraphAppId)) {
+    throw new BlobRuntimeError("missing_execution_context");
+  }
   if (!providerGraphDomainId || !providerGraphAppId) {
     return undefined;
   }
@@ -457,7 +460,7 @@ const resolveDelegatedFetchRequest = (executionContext) => {
   const callerLeafgraphNodeId = normalizeOptionalText(executionContext?.callerLeafgraphNodeId);
   const callerLeafspellNodeId = normalizeOptionalText(executionContext?.callerLeafspellNodeId);
   if (!callerLeafgraphNodeId || !callerLeafspellNodeId) {
-    return undefined;
+    throw new BlobRuntimeError("missing_execution_context");
   }
 
   return {

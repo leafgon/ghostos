@@ -847,6 +847,22 @@ describe("leafelement:blob contract helpers", () => {
     );
   });
 
+  it("denies a remote fetch when caller topology is missing", async () => {
+    const adapter = { getObject: vi.fn() };
+    const context = createContext({
+      graphDomainId: "caller-domain",
+      graphAppId: "caller-app",
+      providerGraphDomainId: "provider-domain",
+      providerGraphAppId: "provider-app",
+      blobStorageAdapter: adapter,
+    });
+
+    await expect(
+      executeBlobFetchBottle(fetchBottle("report", { blobElementId: "provider-blob" }), context),
+    ).resolves.toMatchObject({ code: "missing_execution_context" });
+    expect(adapter.getObject).not.toHaveBeenCalled();
+  });
+
   it("executes cross-namespace fetches through delegated leaf-server transport", async () => {
     const fetchImpl = vi.fn(async () =>
       jsonResponse({
