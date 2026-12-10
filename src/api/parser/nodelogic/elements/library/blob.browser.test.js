@@ -131,6 +131,29 @@ describe("leafelement:blob contract helpers", () => {
     });
   });
 
+  it("infers blobElementId from execution context when omitted in bottles", async () => {
+    const context = createContext({ blobElementId: "blob-node-uuid" });
+    const stored = await executeBlobStoreBottle(
+      storeBottle({ blobElementId: undefined, requestedObjectId: "context-inferred" }),
+      context,
+    );
+    expect(stored).toMatchObject({
+      schemaVersion: "ghostos.blob_data_file.v1",
+      blobElementId: "blob-node-uuid",
+      objectId: "context-inferred",
+    });
+
+    const fetched = await executeBlobFetchBottle(
+      fetchBottle("context-inferred", { blobElementId: undefined }),
+      context,
+    );
+    expect(fetched).toMatchObject({
+      schemaVersion: "ghostos.blob_data_file.v1",
+      blobElementId: "blob-node-uuid",
+      objectId: "context-inferred",
+    });
+  });
+
   it("stores optional description and annotations metadata", async () => {
     const context = createContext();
     const stored = await executeBlobStoreBottle(
@@ -775,30 +798,81 @@ describe("leafelement:blob contract helpers", () => {
     });
 
     expect(delegated).toEqual(storedMetadata);
-    expect(fetchImpl).toHaveBeenCalledWith(
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl.mock.calls[0][0]).toBe(
       "https://www.leafgon.com/api/v1/blob-storage/delegated/objects",
-      {
-        method: "POST",
-        credentials: "include",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          schemaVersion: "leafgon.blob_delegated_request.v1",
-          callerGraphDomainId: "caller-domain",
-          callerGraphAppId: "caller-app",
-          callerLeafgraphNodeId: "caller-leafgraph",
-          callerLeafspellNodeId: "caller-leafspell",
-          bottle: {
-            schemaVersion: FETCH_SCHEMA_VERSION,
-            blobElementId: "provider-blob",
-            objectId: "report",
-            inlineJson: true,
-            expectedAssetRevision: 7,
-            expectedContentHash: HASH_A,
-          },
-          correlationId: "corr-a",
-        }),
-      },
     );
+    expect(fetchImpl.mock.calls[0][1]).toMatchObject({
+      method: "POST",
+      credentials: "include",
+      headers: { "content-type": "application/json" },
+    });
+    const requestBody = JSON.parse(fetchImpl.mock.calls[0][1].body);
+    expect(requestBody).toMatchObject({
+      schemaVersion: "leafgon.blob_delegated_request.v1",
+      callerGraphDomainId: "caller-domain",
+      callerGraphAppId: "caller-app",
+      callerLeafgraphNodeId: "caller-leafgraph",
+      callerLeafspellNodeId: "caller-leafspell",
+      bottle: {
+        schemaVersion: FETCH_SCHEMA_VERSION,
+        blobElementId: "provider-blob",
+        objectId: "report",
+        inlineJson: true,
+        expectedAssetRevision: 7,
+        expectedContentHash: HASH_A,
+      },
+      correlationId: "corr-a",
+    });
+  });
+
+  it("routes delegated fetches without caller leafgraph id", async () => {
+    const storedMetadata = {
+      schemaVersion: "ghostos.blob_data_file.v1",
+      blobElementId: "provider-blob",
+      objectId: "report",
+      objectType: "file",
+      contentType: "application/json",
+      contentLength: 42,
+      contentHash: HASH_A,
+      assetRevision: 7,
+      inlineJson: { status: "ok" },
+    };
+    const fetchImpl = vi.fn(async () => jsonResponse({ body: storedMetadata }));
+    const adapter = createLeafServerBlobStorageAdapter({
+      baseUrl: "https://www.leafgon.com",
+      fetchImpl,
+    });
+
+    const delegated = await adapter.getObject({
+      tenantId: "caller-domain",
+      graphDomainId: "caller-domain",
+      graphAppId: "caller-app",
+      blobElementId: "provider-blob",
+      objectId: "report",
+      inlineJson: true,
+      correlationId: "corr-a",
+      delegatedRequest: {
+        callerLeafspellNodeId: "caller-leafspell",
+      },
+    });
+
+    expect(delegated).toEqual(storedMetadata);
+    const requestBody = JSON.parse(fetchImpl.mock.calls[0][1].body);
+    expect(requestBody).toMatchObject({
+      schemaVersion: "leafgon.blob_delegated_request.v1",
+      callerGraphDomainId: "caller-domain",
+      callerGraphAppId: "caller-app",
+      callerLeafspellNodeId: "caller-leafspell",
+      bottle: {
+        schemaVersion: FETCH_SCHEMA_VERSION,
+        blobElementId: "provider-blob",
+        objectId: "report",
+        inlineJson: true,
+      },
+      correlationId: "corr-a",
+    });
+    expect(requestBody).not.toHaveProperty("callerLeafgraphNodeId");
   });
 
   it("passes delegated caller topology into blob fetch adapter input", async () => {
