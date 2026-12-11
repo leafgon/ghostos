@@ -577,16 +577,6 @@ const resolveProviderGraphFromStreamCache = (streamCache) =>
   );
 
 const resolveCallerLeafspellNodeId = ({ streamCache, controlflow, callerNamespace } = {}) => {
-  const sidSources = [streamCache?._ctrl_in?.sid, controlflow?._ctrl_in?.sid];
-  for (const source of sidSources) {
-    const candidates = Array.isArray(source) ? source : [];
-    for (let idx = candidates.length - 1; idx >= 0; idx -= 1) {
-      const nodeId = normalizeOptionalNodeId(candidates[idx]);
-      if (nodeId) {
-        return nodeId;
-      }
-    }
-  }
   const traces = collectBlobCtrlTraces(streamCache, controlflow);
   for (let idx = traces.length - 1; idx >= 0; idx -= 1) {
     const trace = traces[idx];
@@ -599,6 +589,17 @@ const resolveCallerLeafspellNodeId = ({ streamCache, controlflow, callerNamespac
     const traceRefnode = normalizeOptionalNodeId(trace.refnode);
     if (traceRefnode) {
       return traceRefnode;
+    }
+  }
+
+  const sidSources = [streamCache?._ctrl_in?.sid, controlflow?._ctrl_in?.sid];
+  for (const source of sidSources) {
+    const candidates = Array.isArray(source) ? source : [];
+    for (let idx = 0; idx < candidates.length; idx += 1) {
+      const nodeId = normalizeOptionalNodeId(candidates[idx]);
+      if (nodeId) {
+        return nodeId;
+      }
     }
   }
   return undefined;
@@ -1381,20 +1382,33 @@ const executeBlobBottle = async (rawInput, executionContext) => {
 const executeElementBlobBottle = async (rawBottle, executionContext, blobElementId) => {
   try {
     const bottlecontent = unbottleContent(rawBottle);
+    const resolvedBlobElementId =
+      normalizeOptionalText(blobElementId) ??
+      normalizeOptionalText(executionContext?.blobElementId);
     if (
       !isPlainObject(bottlecontent) ||
-      typeof blobElementId !== "string" ||
-      blobElementId.trim() === ""
+      typeof resolvedBlobElementId !== "string" ||
+      resolvedBlobElementId.length === 0
     ) {
       throw new BlobRuntimeError("invalid_blob_bottle");
     }
     if (
       bottlecontent.blobElementId !== undefined &&
-      bottlecontent.blobElementId !== blobElementId
+      bottlecontent.blobElementId !== resolvedBlobElementId
     ) {
       throw new BlobRuntimeError("invalid_blob_bottle");
     }
-    return executeBlobBottle({ ...bottlecontent, blobElementId }, executionContext);
+    const hydratedExecutionContext =
+      isPlainObject(executionContext) && executionContext.blobElementId !== resolvedBlobElementId
+        ? {
+            ...executionContext,
+            blobElementId: resolvedBlobElementId,
+          }
+        : executionContext;
+    return executeBlobBottle(
+      { ...bottlecontent, blobElementId: resolvedBlobElementId },
+      hydratedExecutionContext,
+    );
   } catch (error) {
     return failureFromError(error, executionContext?.correlationId);
   }

@@ -10,6 +10,7 @@ import {
   createInMemoryBlobStorageAdapter,
   createLeafServerBlobStorageAdapter,
   executeBlobBottle,
+  executeElementBlobBottle,
   executeBlobFetchBottle,
   executeBlobListBottle,
   executeBlobStoreBottle,
@@ -943,6 +944,82 @@ describe("leafelement:blob contract helpers", () => {
     expect(requestBody).not.toHaveProperty("callerLeafgraphNodeId");
   });
 
+  it("prefers namespaced trace caller spell IDs over sid chains", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        body: {
+          schemaVersion: "ghostos.blob_data_file.v1",
+          blobElementId: "provider-blob",
+          objectId: "report",
+          objectType: "file",
+          contentType: "application/json",
+          contentLength: 42,
+          contentHash: HASH_A,
+          assetRevision: 1,
+          inlineJson: { status: "ok" },
+        },
+      }),
+    );
+    const flowContext = createContext({
+      graphDomainId: "caller-domain",
+      graphAppId: "caller-app",
+      providerGraphDomainId: "provider-domain",
+      providerGraphAppId: "provider-app",
+      blobElementId: "provider-blob",
+      blobStorageAdapter: createLeafServerBlobStorageAdapter({
+        baseUrl: "https://www.leafgon.com",
+        fetchImpl,
+      }),
+    });
+    const adapter = blobProps({
+      _refnode: "provider-blob",
+      _ctrl_in: {
+        sid: ["provider-spell-from-sid"],
+        traces: [
+          {
+            trace: {
+              codebase: "leafspell.js",
+              refnode: "caller-spell-from-trace",
+              leafnode: {
+                domain: "caller-domain",
+                appid: "caller-app",
+              },
+            },
+          },
+        ],
+      },
+    }).leaflogic;
+    const input$ = new BehaviorSubject(
+      fetchBottle("report", { blobElementId: "provider-blob", inlineJson: true }),
+    );
+    const ctrl$ = new Subject();
+    const flow = adapter([{ _stream: input$ }], {
+      _stream: ctrl$,
+      _config: { blobExecutionContext: flowContext },
+      _ctrl_in: {
+        sid: ["provider-spell-from-sid"],
+      },
+    });
+    const outputPromise = firstValueFrom(flow._stream);
+    const ctrlPromise = firstValueFrom(flow._control._stream);
+
+    ctrl$.next({ frame: 1 });
+
+    expect(await outputPromise).toMatchObject({
+      schemaVersion: "ghostos.blob_data_file.v1",
+      objectId: "report",
+    });
+    await ctrlPromise;
+
+    const requestBody = JSON.parse(fetchImpl.mock.calls[0][1].body);
+    expect(requestBody).toMatchObject({
+      schemaVersion: "leafgon.blob_delegated_request.v1",
+      callerGraphDomainId: "caller-domain",
+      callerGraphAppId: "caller-app",
+      callerLeafspellNodeId: "caller-spell-from-trace",
+    });
+  });
+
   it("passes delegated caller topology into blob fetch adapter input", async () => {
     const adapter = {
       resolveRuntimeFileRef: vi.fn(),
@@ -1052,6 +1129,61 @@ describe("leafelement:blob contract helpers", () => {
         credentials: "include",
       }),
     );
+  });
+
+  it("fills delegated fetch blobElementId from the executing blob node context", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        body: {
+          schemaVersion: "ghostos.blob_data_file.v1",
+          blobElementId: "provider-blob",
+          objectId: "report",
+          objectType: "file",
+          contentType: "application/json",
+          contentLength: 42,
+          contentHash: HASH_A,
+          assetRevision: 7,
+          inlineJson: { status: "ok" },
+        },
+      }),
+    );
+    const context = createContext({
+      graphDomainId: "caller-domain",
+      graphAppId: "caller-app",
+      providerGraphDomainId: "provider-domain",
+      providerGraphAppId: "provider-app",
+      callerLeafgraphNodeId: "caller-leafgraph",
+      callerLeafspellNodeId: "caller-leafspell",
+      blobElementId: "provider-blob",
+      blobStorageAdapter: createLeafServerBlobStorageAdapter({
+        baseUrl: "https://www.leafgon.com",
+        fetchImpl,
+      }),
+    });
+
+    await executeElementBlobBottle(
+      {
+        _bname: "blob-fetch",
+        _content: {
+          schemaVersion: FETCH_SCHEMA_VERSION,
+          objectId: "report",
+          inlineJson: true,
+        },
+      },
+      context,
+    );
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const [, request] = fetchImpl.mock.calls[0];
+    expect(JSON.parse(request.body)).toMatchObject({
+      schemaVersion: "leafgon.blob_delegated_request.v1",
+      bottle: {
+        schemaVersion: FETCH_SCHEMA_VERSION,
+        blobElementId: "provider-blob",
+        objectId: "report",
+        inlineJson: true,
+      },
+    });
   });
 
   it("keeps mutation IDs stable across transport retries and rejects unsafe metadata", async () => {
