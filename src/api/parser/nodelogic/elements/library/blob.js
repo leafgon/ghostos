@@ -629,7 +629,10 @@ const resolveCallerLeafgraphNodeId = ({
       trace,
       callerNamespace?.graphDomainId,
     );
-    if (providerNamespace?.namespace && !namespaceEquals(linkedProviderNamespace, providerNamespace)) {
+    if (
+      providerNamespace?.namespace &&
+      !namespaceEquals(linkedProviderNamespace, providerNamespace)
+    ) {
       continue;
     }
     return traceRefnode;
@@ -650,7 +653,11 @@ const enrichBlobExecutionContext = (context, streamCache, controlflow) => {
   const streamProviderNamespace = resolveProviderGraphFromStreamCache(streamCache);
   const providerNamespace = configuredProviderNamespace ?? streamProviderNamespace;
 
-  if (!providerNamespace || !callerNamespace || namespaceEquals(providerNamespace, callerNamespace)) {
+  if (
+    !providerNamespace ||
+    !callerNamespace ||
+    namespaceEquals(providerNamespace, callerNamespace)
+  ) {
     return context;
   }
 
