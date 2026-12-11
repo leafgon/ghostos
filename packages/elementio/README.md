@@ -26,7 +26,7 @@ doelementio({ _bname: "clicked", _content: { section: "hero" } });
 
 ```html
 <script type="module">
-  import { installElementIOBridge } from "https://esm.sh/@ghostos/elementio@0.2.38";
+  import { installElementIOBridge } from "https://esm.sh/@ghostos/elementio@0.2.40";
 
   installElementIOBridge({
     id: "my-iframe",
@@ -41,7 +41,7 @@ Equivalent `jsDelivr` browser import:
 
 ```html
 <script type="module">
-  import { installElementIOBridge } from "https://cdn.jsdelivr.net/npm/@ghostos/elementio@0.2.38/+esm";
+  import { installElementIOBridge } from "https://cdn.jsdelivr.net/npm/@ghostos/elementio@0.2.40/+esm";
 
   installElementIOBridge();
 </script>
@@ -49,7 +49,7 @@ Equivalent `jsDelivr` browser import:
 
 ## CDN usage guidance
 
-- Pin exact versions (`@0.2.38`) instead of `latest` to avoid unexpected
+- Pin exact versions (`@0.2.40`) instead of `latest` to avoid unexpected
   breakage.
 - `jsDelivr` can be used directly from HTML with native browser ESM imports.
 - You do not publish to `jsDelivr` directly. Publish to npm, then `jsDelivr`
