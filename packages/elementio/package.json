@@ -1,6 +1,6 @@
 {
-  "name": "@ghostos/elementio",
-  "version": "0.2.40",
+  "name": "@leafgon/elementio",
+  "version": "0.2.41",
   "description": "ElementIO iframe bridge helpers for LEAF web UIs",
   "type": "module",
   "main": "./index.js",
