@@ -6,6 +6,7 @@ import { doUnbottle } from "../../datautils/bottling.js";
 const STORE_SCHEMA_VERSION = "ghostos.blob_store_bottle.v1";
 const FETCH_SCHEMA_VERSION = "ghostos.blob_fetch_bottle.v1";
 const LIST_SCHEMA_VERSION = "ghostos.blob_list_bottle.v1";
+const DELEGATED_FETCH_SCHEMA_VERSION = "leafgon.blob_delegated_request.v1";
 const DATA_FILE_SCHEMA_VERSION = "ghostos.blob_data_file.v1";
 const DATA_FILE_PAGE_SCHEMA_VERSION = "ghostos.blob_data_file_page.v1";
 const FAILURE_SCHEMA_VERSION = "ghostos.blob_failure.v1";
@@ -357,13 +358,14 @@ const resolveBlobExecutionContext = (streamCache, controlflow = {}) => {
     (typeof controlflow?.refnode === "string" && controlflow.refnode.trim()) ||
     (typeof streamCache?._refnode === "string" && streamCache._refnode.trim()) ||
     undefined;
-  if (!fallbackBlobElementId || context.blobElementId === fallbackBlobElementId) {
-    return context;
-  }
-  return {
-    ...context,
-    blobElementId: fallbackBlobElementId,
-  };
+  const withBlobElement =
+    !fallbackBlobElementId || context.blobElementId === fallbackBlobElementId
+      ? context
+      : {
+          ...context,
+          blobElementId: fallbackBlobElementId,
+        };
+  return enrichBlobExecutionContext(withBlobElement, streamCache, controlflow);
 };
 
 const callStorage = async (method, adapter, input) => {
@@ -428,12 +430,300 @@ const normalizeBlobMetadata = (metadata, { blobElementId, objectId }) => {
   return normalized;
 };
 
+const normalizeOptionalText = (value) => {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const normalized = value.trim();
+  return normalized.length > 0 ? normalized : undefined;
+};
+
+const resolveBlobElementId = (bottlecontent, executionContext) => {
+  const bottleBlobElementId = normalizeOptionalText(bottlecontent?.blobElementId);
+  if (bottleBlobElementId) {
+    return bottleBlobElementId;
+  }
+  const contextBlobElementId = normalizeOptionalText(executionContext?.blobElementId);
+  if (contextBlobElementId) {
+    return contextBlobElementId;
+  }
+  throw new BlobRuntimeError("invalid_blob_bottle");
+};
+
+const normalizeOptionalNodeId = (value) => normalizeOptionalText(value);
+
+const normalizeNamespacePair = (domainId, appId) => {
+  const normalizedDomainId = normalizeOptionalText(domainId);
+  const normalizedAppId = normalizeOptionalText(appId);
+  if (!normalizedDomainId || !normalizedAppId) {
+    return undefined;
+  }
+  return {
+    graphDomainId: normalizedDomainId,
+    graphAppId: normalizedAppId,
+    namespace: `${normalizedDomainId}/${normalizedAppId}`,
+  };
+};
+
+const namespaceEquals = (left, right) =>
+  Boolean(left?.namespace) && Boolean(right?.namespace) && left.namespace === right.namespace;
+
+const traceCodebaseContains = (trace, marker) => {
+  const codebase = normalizeOptionalText(trace?.codebase);
+  return Boolean(codebase) && codebase.toLowerCase().includes(marker.toLowerCase());
+};
+
+const decodeTraceEnvelope = (value) => {
+  if (!isPlainObject(value)) {
+    return undefined;
+  }
+  if (isPlainObject(value.trace)) {
+    return value.trace;
+  }
+  return value;
+};
+
+const flattenTraceEntries = (input) => {
+  const flattened = [];
+  const queue = [];
+  if (Array.isArray(input)) {
+    queue.push(...input);
+  }
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (Array.isArray(current)) {
+      queue.unshift(...current);
+      continue;
+    }
+    const decoded = decodeTraceEnvelope(current);
+    if (decoded) {
+      flattened.push(decoded);
+    }
+  }
+  return flattened;
+};
+
+const traceLeafnode = (trace) => {
+  if (!isPlainObject(trace?.leafnode)) {
+    return undefined;
+  }
+  return trace.leafnode;
+};
+
+const traceLeafnodeNamespace = (trace) => {
+  const leafnode = traceLeafnode(trace);
+  return normalizeNamespacePair(
+    leafnode?.domain ?? leafnode?.graphDomainId ?? leafnode?.graphdomain,
+    leafnode?.appid ?? leafnode?.graphAppId ?? leafnode?.graphappid,
+  );
+};
+
+const traceLeafnodeLogicArgs = (trace) => {
+  const leafnode = traceLeafnode(trace);
+  const logic = isPlainObject(leafnode?.logic)
+    ? leafnode.logic
+    : isPlainObject(leafnode?.leaf?.logic)
+      ? leafnode.leaf.logic
+      : undefined;
+  return isPlainObject(logic?.args) ? logic.args : undefined;
+};
+
+const traceLeafgraphProviderNamespace = (trace, callerGraphDomainId) => {
+  const args = traceLeafnodeLogicArgs(trace);
+  if (!isPlainObject(args)) {
+    return undefined;
+  }
+  const graphAddress = normalizeOptionalText(
+    args.graphaddrstr ?? args.graphAddress ?? args.graphaddr ?? args.address ?? args.graph,
+  );
+  if (!graphAddress) {
+    return normalizeNamespacePair(
+      args.graphDomainId ?? args.graphdomainid ?? args.domain,
+      args.graphAppId ?? args.graphappid ?? args.appid,
+    );
+  }
+  if (graphAddress.includes("\\") || /%2f|%5c/i.test(graphAddress)) {
+    return undefined;
+  }
+  if (graphAddress.startsWith("/")) {
+    const graphAppId = normalizeOptionalText(graphAddress.slice(1));
+    return graphAppId ? normalizeNamespacePair(callerGraphDomainId, graphAppId) : undefined;
+  }
+  if (!graphAddress.includes("/")) {
+    return normalizeNamespacePair(callerGraphDomainId, graphAddress);
+  }
+  const [graphDomainId, graphAppId] = graphAddress.split("/");
+  return normalizeNamespacePair(graphDomainId, graphAppId);
+};
+
+const collectBlobCtrlTraces = (streamCache, controlflow) => {
+  const traceBuckets = [
+    streamCache?._ctrl_in?.traces,
+    controlflow?._ctrl_in?.traces,
+    controlflow?._config?.traces,
+    controlflow?.traces,
+  ];
+  const traces = [];
+  for (const bucket of traceBuckets) {
+    traces.push(...flattenTraceEntries(bucket));
+  }
+  return traces;
+};
+
+const resolveProviderGraphFromStreamCache = (streamCache) =>
+  normalizeNamespacePair(
+    streamCache?._domain ?? streamCache?._rtcontext?.graphdomain,
+    streamCache?._appid ?? streamCache?._rtcontext?.graphappid,
+  );
+
+const resolveCallerLeafspellNodeId = ({ streamCache, controlflow, callerNamespace } = {}) => {
+  const traces = collectBlobCtrlTraces(streamCache, controlflow);
+  for (let idx = traces.length - 1; idx >= 0; idx -= 1) {
+    const trace = traces[idx];
+    if (!traceCodebaseContains(trace, "leafspell.js")) {
+      continue;
+    }
+    if (!namespaceEquals(traceLeafnodeNamespace(trace), callerNamespace)) {
+      continue;
+    }
+    const traceRefnode = normalizeOptionalNodeId(trace.refnode);
+    if (traceRefnode) {
+      return traceRefnode;
+    }
+  }
+
+  const sidSources = [streamCache?._ctrl_in?.sid, controlflow?._ctrl_in?.sid];
+  for (const source of sidSources) {
+    const candidates = Array.isArray(source) ? source : [];
+    for (let idx = candidates.length - 1; idx >= 0; idx -= 1) {
+      const nodeId = normalizeOptionalNodeId(candidates[idx]);
+      if (nodeId) {
+        return nodeId;
+      }
+    }
+  }
+  return undefined;
+};
+
+const resolveCallerLeafgraphNodeId = ({
+  streamCache,
+  controlflow,
+  callerNamespace,
+  providerNamespace,
+  callerLeafspellNodeId,
+} = {}) => {
+  const traces = collectBlobCtrlTraces(streamCache, controlflow);
+  for (let idx = traces.length - 1; idx >= 0; idx -= 1) {
+    const trace = traces[idx];
+    if (!traceCodebaseContains(trace, "leafgraph")) {
+      continue;
+    }
+    if (!namespaceEquals(traceLeafnodeNamespace(trace), callerNamespace)) {
+      continue;
+    }
+    const traceRefnode = normalizeOptionalNodeId(trace.refnode);
+    if (!traceRefnode || traceRefnode === callerLeafspellNodeId) {
+      continue;
+    }
+    const linkedProviderNamespace = traceLeafgraphProviderNamespace(
+      trace,
+      callerNamespace?.graphDomainId,
+    );
+    if (
+      providerNamespace?.namespace &&
+      !namespaceEquals(linkedProviderNamespace, providerNamespace)
+    ) {
+      continue;
+    }
+    return traceRefnode;
+  }
+  return undefined;
+};
+
+const enrichBlobExecutionContext = (context, streamCache, controlflow) => {
+  if (!isPlainObject(context)) {
+    return context;
+  }
+
+  const callerNamespace = normalizeNamespacePair(context.graphDomainId, context.graphAppId);
+  const configuredProviderNamespace = normalizeNamespacePair(
+    context.providerGraphDomainId,
+    context.providerGraphAppId,
+  );
+  const streamProviderNamespace = resolveProviderGraphFromStreamCache(streamCache);
+  const providerNamespace = configuredProviderNamespace ?? streamProviderNamespace;
+
+  if (
+    !providerNamespace ||
+    !callerNamespace ||
+    namespaceEquals(providerNamespace, callerNamespace)
+  ) {
+    return context;
+  }
+
+  const inferredCallerLeafspellNodeId = resolveCallerLeafspellNodeId({
+    streamCache,
+    controlflow,
+    callerNamespace,
+  });
+  const callerLeafspellNodeId =
+    inferredCallerLeafspellNodeId ?? normalizeOptionalNodeId(context.callerLeafspellNodeId);
+
+  const callerLeafgraphNodeId = resolveCallerLeafgraphNodeId({
+    streamCache,
+    controlflow,
+    callerNamespace,
+    providerNamespace,
+    callerLeafspellNodeId,
+  });
+
+  return {
+    ...context,
+    providerGraphDomainId: providerNamespace.graphDomainId,
+    providerGraphAppId: providerNamespace.graphAppId,
+    callerLeafspellNodeId,
+    callerLeafgraphNodeId,
+  };
+};
+
+const resolveDelegatedFetchRequest = (executionContext) => {
+  const providerGraphDomainId = normalizeOptionalText(executionContext?.providerGraphDomainId);
+  const providerGraphAppId = normalizeOptionalText(executionContext?.providerGraphAppId);
+  if (Boolean(providerGraphDomainId) !== Boolean(providerGraphAppId)) {
+    throw new BlobRuntimeError("missing_execution_context");
+  }
+  if (!providerGraphDomainId || !providerGraphAppId) {
+    return undefined;
+  }
+
+  const callerGraphDomainId = normalizeOptionalText(executionContext?.graphDomainId);
+  const callerGraphAppId = normalizeOptionalText(executionContext?.graphAppId);
+  if (!callerGraphDomainId || !callerGraphAppId) {
+    return undefined;
+  }
+
+  if (providerGraphDomainId === callerGraphDomainId && providerGraphAppId === callerGraphAppId) {
+    return undefined;
+  }
+
+  const callerLeafgraphNodeId = normalizeOptionalText(executionContext?.callerLeafgraphNodeId);
+  const callerLeafspellNodeId = normalizeOptionalText(executionContext?.callerLeafspellNodeId);
+  if (!callerLeafspellNodeId) {
+    throw new BlobRuntimeError("missing_execution_context");
+  }
+
+  return {
+    ...(callerLeafgraphNodeId ? { callerLeafgraphNodeId } : {}),
+    callerLeafspellNodeId,
+  };
+};
+
 const commonStorageInput = (executionContext, bottlecontent, objectId) => ({
   tenantId: executionContext.tenantId,
   graphDomainId: executionContext.graphDomainId,
   graphAppId: executionContext.graphAppId,
   actorRef: executionContext.actorRef,
-  blobElementId: bottlecontent.blobElementId,
+  blobElementId: resolveBlobElementId(bottlecontent, executionContext),
   objectId,
   correlationId: executionContext.correlationId,
 });
@@ -449,12 +739,7 @@ const executeBlobStoreBottle = async (rawBottle, executionContext) => {
     if (!["create", "overwrite", "merge-json"].includes(operation)) {
       throw new BlobRuntimeError("invalid_blob_bottle");
     }
-    if (
-      typeof bottlecontent.blobElementId !== "string" ||
-      bottlecontent.blobElementId.trim() === ""
-    ) {
-      throw new BlobRuntimeError("invalid_blob_bottle");
-    }
+    const blobElementId = resolveBlobElementId(bottlecontent, executionContext);
     const isPatch = operation === "merge-json";
     const hasInlineJson = Object.hasOwn(bottlecontent, "inlineJson");
     const patch = bottlecontent.jsonMergePatch;
@@ -483,7 +768,7 @@ const executeBlobStoreBottle = async (rawBottle, executionContext) => {
       }
       const objectId = normalizeBlobObjectId(bottlecontent.requestedObjectId);
       const stored = await callStorage("putInlineJson", executionContext.blobStorageAdapter, {
-        ...commonStorageInput(executionContext, bottlecontent, objectId),
+        ...commonStorageInput(executionContext, { ...bottlecontent, blobElementId }, objectId),
         operation,
         ...(isPatch ? { jsonMergePatch: patch } : { inlineJson: bottlecontent.inlineJson }),
         expectedAssetRevision: bottlecontent.expectedAssetRevision,
@@ -496,7 +781,7 @@ const executeBlobStoreBottle = async (rawBottle, executionContext) => {
         annotations: bottlecontent.annotations,
       });
       return normalizeBlobMetadata(stored, {
-        blobElementId: bottlecontent.blobElementId,
+        blobElementId,
         objectId,
       });
     }
@@ -542,7 +827,11 @@ const executeBlobStoreBottle = async (rawBottle, executionContext) => {
 
     let payloadRef = bottlecontent.payloadRef;
     const adapter = executionContext.blobStorageAdapter;
-    const baseInput = commonStorageInput(executionContext, bottlecontent, objectId);
+    const baseInput = commonStorageInput(
+      executionContext,
+      { ...bottlecontent, blobElementId },
+      objectId,
+    );
     const idempotencyKey = normalizeIdempotencyKey(
       executionContext.blobOperationIdFactory?.() ?? defaultBlobOperationIdFactory(),
     );
@@ -551,7 +840,7 @@ const executeBlobStoreBottle = async (rawBottle, executionContext) => {
     if (operation === "create" && existing) {
       if (!requestedObjectId && existing.contentHash === contentHash) {
         return normalizeBlobMetadata(existing, {
-          blobElementId: bottlecontent.blobElementId,
+          blobElementId,
           objectId,
         });
       }
@@ -572,7 +861,7 @@ const executeBlobStoreBottle = async (rawBottle, executionContext) => {
         tenantId: executionContext.tenantId,
         graphDomainId: executionContext.graphDomainId,
         graphAppId: executionContext.graphAppId,
-        blobElementId: bottlecontent.blobElementId,
+        blobElementId,
         contentHash,
         correlationId: executionContext.correlationId,
       });
@@ -598,7 +887,7 @@ const executeBlobStoreBottle = async (rawBottle, executionContext) => {
       throw new BlobRuntimeError("hash_mismatch");
     }
     return normalizeBlobMetadata(stored, {
-      blobElementId: bottlecontent.blobElementId,
+      blobElementId,
       objectId,
     });
   } catch (error) {
@@ -613,15 +902,12 @@ const executeBlobFetchBottle = async (rawBottle, executionContext) => {
     if (!isPlainObject(bottlecontent) || bottlecontent.schemaVersion !== FETCH_SCHEMA_VERSION) {
       throw new BlobRuntimeError("invalid_blob_bottle");
     }
-    if (
-      typeof bottlecontent.blobElementId !== "string" ||
-      bottlecontent.blobElementId.trim() === ""
-    ) {
-      throw new BlobRuntimeError("invalid_blob_bottle");
-    }
+    const blobElementId = resolveBlobElementId(bottlecontent, executionContext);
     const objectId = normalizeBlobObjectId(bottlecontent.objectId);
+    const delegatedRequest = resolveDelegatedFetchRequest(executionContext);
     const fetched = await callStorage("getObject", executionContext.blobStorageAdapter, {
-      ...commonStorageInput(executionContext, bottlecontent, objectId),
+      ...commonStorageInput(executionContext, { ...bottlecontent, blobElementId }, objectId),
+      ...(delegatedRequest ? { delegatedRequest } : {}),
       ...(bottlecontent.inlineJson === true ? { inlineJson: true } : {}),
       expectedAssetRevision: bottlecontent.expectedAssetRevision,
       expectedContentHash: bottlecontent.expectedContentHash,
@@ -639,7 +925,7 @@ const executeBlobFetchBottle = async (rawBottle, executionContext) => {
       throw new BlobRuntimeError("hash_mismatch");
     }
     const metadata = normalizeBlobMetadata(fetched, {
-      blobElementId: bottlecontent.blobElementId,
+      blobElementId,
       objectId,
     });
     if (bottlecontent.inlineJson === true) {
@@ -818,6 +1104,34 @@ const createLeafServerHeadMetadata = (input, response) => {
   };
 };
 
+const buildLeafServerDelegatedFetchBody = (input, delegatedRequest) => {
+  const bottle = {
+    schemaVersion: FETCH_SCHEMA_VERSION,
+    blobElementId: input.blobElementId,
+    objectId: input.objectId,
+  };
+  if (input.inlineJson === true) {
+    bottle.inlineJson = true;
+  }
+  if (input.expectedAssetRevision !== undefined) {
+    bottle.expectedAssetRevision = input.expectedAssetRevision;
+  }
+  if (input.expectedContentHash !== undefined) {
+    bottle.expectedContentHash = input.expectedContentHash;
+  }
+  return {
+    schemaVersion: DELEGATED_FETCH_SCHEMA_VERSION,
+    callerGraphDomainId: input.graphDomainId,
+    callerGraphAppId: input.graphAppId,
+    callerLeafspellNodeId: delegatedRequest.callerLeafspellNodeId,
+    ...(delegatedRequest.callerLeafgraphNodeId
+      ? { callerLeafgraphNodeId: delegatedRequest.callerLeafgraphNodeId }
+      : {}),
+    bottle,
+    correlationId: input.correlationId,
+  };
+};
+
 const requestLeafServerBlobStorage = async ({
   baseUrl,
   credentials,
@@ -949,13 +1263,28 @@ const createLeafServerBlobStorageAdapter = ({
       );
     },
     getObject: async (input) => {
-      const response = await requestLeafServerBlobStorage({
-        baseUrl,
-        credentials,
-        fetchImpl: resolvedFetch,
-        method: "GET",
-        path: leafServerObjectPath(input) + (input.inlineJson === true ? "?inlineJson=true" : ""),
-      });
+      const delegatedRequest =
+        isPlainObject(input?.delegatedRequest) &&
+        typeof input.delegatedRequest.callerLeafspellNodeId === "string"
+          ? input.delegatedRequest
+          : undefined;
+      const response = delegatedRequest
+        ? await requestLeafServerBlobStorage({
+            baseUrl,
+            credentials,
+            fetchImpl: resolvedFetch,
+            method: "POST",
+            path: "api/v1/blob-storage/delegated/objects",
+            body: buildLeafServerDelegatedFetchBody(input, delegatedRequest),
+          })
+        : await requestLeafServerBlobStorage({
+            baseUrl,
+            credentials,
+            fetchImpl: resolvedFetch,
+            method: "GET",
+            path:
+              leafServerObjectPath(input) + (input.inlineJson === true ? "?inlineJson=true" : ""),
+          });
       return readLeafServerBlobJson(response);
     },
     listObjects: async (input) => {
@@ -1063,20 +1392,33 @@ const executeBlobBottle = async (rawInput, executionContext) => {
 const executeElementBlobBottle = async (rawBottle, executionContext, blobElementId) => {
   try {
     const bottlecontent = unbottleContent(rawBottle);
+    const resolvedBlobElementId =
+      normalizeOptionalText(blobElementId) ??
+      normalizeOptionalText(executionContext?.blobElementId);
     if (
       !isPlainObject(bottlecontent) ||
-      typeof blobElementId !== "string" ||
-      blobElementId.trim() === ""
+      typeof resolvedBlobElementId !== "string" ||
+      resolvedBlobElementId.length === 0
     ) {
       throw new BlobRuntimeError("invalid_blob_bottle");
     }
     if (
       bottlecontent.blobElementId !== undefined &&
-      bottlecontent.blobElementId !== blobElementId
+      bottlecontent.blobElementId !== resolvedBlobElementId
     ) {
       throw new BlobRuntimeError("invalid_blob_bottle");
     }
-    return executeBlobBottle({ ...bottlecontent, blobElementId }, executionContext);
+    const hydratedExecutionContext =
+      isPlainObject(executionContext) && executionContext.blobElementId !== resolvedBlobElementId
+        ? {
+            ...executionContext,
+            blobElementId: resolvedBlobElementId,
+          }
+        : executionContext;
+    return executeBlobBottle(
+      { ...bottlecontent, blobElementId: resolvedBlobElementId },
+      hydratedExecutionContext,
+    );
   } catch (error) {
     return failureFromError(error, executionContext?.correlationId);
   }

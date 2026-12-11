@@ -104,7 +104,7 @@ export function normalizeHippocampusIntentCommand(input?: {}): Readonly<{
     schemaVersion: string;
     intentId: string;
     operation: string;
-    deploymentId: string;
+    deploymentId: string | undefined;
     instanceId: string | undefined;
     options: {
         idempotencyKey: string | undefined;
