@@ -26,7 +26,7 @@ doelementio({ _bname: "clicked", _content: { section: "hero" } });
 
 ```html
 <script type="module">
-  import { installElementIOBridge } from "https://esm.sh/@ghostos/elementio";
+  import { installElementIOBridge } from "https://esm.sh/@ghostos/elementio@0.2.38";
 
   installElementIOBridge({
     id: "my-iframe",
@@ -36,6 +36,33 @@ doelementio({ _bname: "clicked", _content: { section: "hero" } });
   window.doelementio({ _bname: "ready", _content: {} });
 </script>
 ```
+
+Equivalent `jsDelivr` browser import:
+
+```html
+<script type="module">
+  import { installElementIOBridge } from "https://cdn.jsdelivr.net/npm/@ghostos/elementio@0.2.38/+esm";
+
+  installElementIOBridge();
+</script>
+```
+
+## CDN usage guidance
+
+- Pin exact versions (`@0.2.38`) instead of `latest` to avoid unexpected
+  breakage.
+- `jsDelivr` can be used directly from HTML with native browser ESM imports.
+- You do not publish to `jsDelivr` directly. Publish to npm, then `jsDelivr`
+  mirrors the public package.
+
+## Publish flow (maintainers)
+
+```bash
+cd packages/elementio
+npm publish --access public
+```
+
+Note: no `jsDelivr` account is required.
 
 ## GhostOS subpath equivalent
 
