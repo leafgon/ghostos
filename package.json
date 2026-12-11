@@ -15,6 +15,12 @@
       "import": "./lib/index.core.js",
       "require": "./lib/index.cjs"
     },
+    "./elementio": {
+      "types": "./lib/elementio/index.d.ts",
+      "import": "./lib/elementio/index.js",
+      "require": "./lib/elementio/index.cjs",
+      "default": "./lib/elementio/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -24,6 +30,7 @@
     "lib/index.browser.d.ts",
     "lib/index.core.d.ts",
     "lib/index.d.ts",
+    "lib/elementio/index.d.ts",
     "lib/api/leafio/core.d.ts",
     "lib/api/leafio/leafgql.d.ts",
     "lib/api/leafio/leaflake.d.ts",
@@ -83,8 +90,9 @@
     "build:dev": "webpack --config webpack.browser.dev.config.mjs",
     "build:cjs": "node ./scripts/build-cjs.mjs",
     "build:types": "tsc --project tsconfig.json --declaration --allowJs --emitDeclarationOnly --outDir lib",
+    "build:elementio": "node ./scripts/build-elementio.mjs",
     "clean:lib": "node ./scripts/clean-lib.mjs",
-    "build": "npm run build:web && npm run build:node && npm run build:cjs && npm run build:types",
+    "build": "npm run build:web && npm run build:node && npm run build:cjs && npm run build:types && npm run build:elementio",
     "verify:package-artifacts": "node ./scripts/verify-package-artifacts.mjs",
     "validate:breezyforest-tests": "node ./scripts/validate-breezyforest-tests-spells.mjs",
     "scan:secrets": "./scripts/scan-secrets.sh",
