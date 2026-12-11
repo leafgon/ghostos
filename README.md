@@ -37,14 +37,14 @@ import { installElementIOBridge } from "@ghostos/elementio";
 
 ```html
 <script type="module">
-  import { installElementIOBridge } from "https://esm.sh/@ghostos/elementio@0.2.38";
+  import { installElementIOBridge } from "https://esm.sh/@ghostos/elementio@0.2.40";
   installElementIOBridge();
 </script>
 ```
 
 ```html
 <script type="module">
-  import { installElementIOBridge } from "https://cdn.jsdelivr.net/npm/@ghostos/elementio@0.2.38/+esm";
+  import { installElementIOBridge } from "https://cdn.jsdelivr.net/npm/@ghostos/elementio@0.2.40/+esm";
   installElementIOBridge();
 </script>
 ```
