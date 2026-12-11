@@ -654,25 +654,28 @@ const enrichBlobExecutionContext = (context, streamCache, controlflow) => {
     return context;
   }
 
+  const inferredCallerLeafspellNodeId = resolveCallerLeafspellNodeId({
+    streamCache,
+    controlflow,
+    callerNamespace,
+  });
   const callerLeafspellNodeId =
-    normalizeOptionalNodeId(context.callerLeafspellNodeId) ??
-    resolveCallerLeafspellNodeId({ streamCache, controlflow, callerNamespace });
-  const callerLeafgraphNodeId =
-    normalizeOptionalNodeId(context.callerLeafgraphNodeId) ??
-    resolveCallerLeafgraphNodeId({
-      streamCache,
-      controlflow,
-      callerNamespace,
-      providerNamespace,
-      callerLeafspellNodeId,
-    });
+    inferredCallerLeafspellNodeId ?? normalizeOptionalNodeId(context.callerLeafspellNodeId);
+
+  const callerLeafgraphNodeId = resolveCallerLeafgraphNodeId({
+    streamCache,
+    controlflow,
+    callerNamespace,
+    providerNamespace,
+    callerLeafspellNodeId,
+  });
 
   return {
     ...context,
     providerGraphDomainId: providerNamespace.graphDomainId,
     providerGraphAppId: providerNamespace.graphAppId,
-    ...(callerLeafspellNodeId ? { callerLeafspellNodeId } : {}),
-    ...(callerLeafgraphNodeId ? { callerLeafgraphNodeId } : {}),
+    callerLeafspellNodeId,
+    callerLeafgraphNodeId,
   };
 };
 

@@ -899,6 +899,7 @@ describe("leafelement:blob contract helpers", () => {
       providerGraphAppId: "test1",
       blobElementId: "provider-blob",
       callerLeafspellNodeId: "caller-leafspell",
+      callerLeafgraphNodeId: "stale-caller-leafgraph",
       blobStorageAdapter: createLeafServerBlobStorageAdapter({
         baseUrl: "https://www.leafgon.com",
         fetchImpl,
@@ -1017,6 +1018,100 @@ describe("leafelement:blob contract helpers", () => {
       callerGraphDomainId: "caller-domain",
       callerGraphAppId: "caller-app",
       callerLeafspellNodeId: "caller-spell-from-trace",
+    });
+  });
+
+  it("overrides stale delegated caller topology with control-trace topology", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        body: {
+          schemaVersion: "ghostos.blob_data_file.v1",
+          blobElementId: "provider-blob",
+          objectId: "report",
+          objectType: "file",
+          contentType: "application/json",
+          contentLength: 42,
+          contentHash: HASH_A,
+          assetRevision: 1,
+          inlineJson: { status: "ok" },
+        },
+      }),
+    );
+    const flowContext = createContext({
+      graphDomainId: "caller-domain",
+      graphAppId: "caller-app",
+      providerGraphDomainId: "provider-domain",
+      providerGraphAppId: "provider-app",
+      blobElementId: "provider-blob",
+      callerLeafspellNodeId: "stale-caller-spell",
+      callerLeafgraphNodeId: "stale-caller-leafgraph",
+      blobStorageAdapter: createLeafServerBlobStorageAdapter({
+        baseUrl: "https://www.leafgon.com",
+        fetchImpl,
+      }),
+    });
+    const adapter = blobProps({
+      _refnode: "provider-blob",
+      _ctrl_in: {
+        sid: ["stale-caller-spell"],
+        traces: [
+          {
+            trace: {
+              codebase: "leafgraph-runtime.js",
+              refnode: "caller-leafgraph-from-trace",
+              leafnode: {
+                domain: "caller-domain",
+                appid: "caller-app",
+                logic: {
+                  args: {
+                    graphaddrstr: "provider-domain/provider-app",
+                  },
+                },
+              },
+            },
+          },
+          {
+            trace: {
+              codebase: "leafspell.js",
+              refnode: "caller-spell-from-trace",
+              leafnode: {
+                domain: "caller-domain",
+                appid: "caller-app",
+              },
+            },
+          },
+        ],
+      },
+    }).leaflogic;
+    const input$ = new BehaviorSubject(
+      fetchBottle("report", { blobElementId: "provider-blob", inlineJson: true }),
+    );
+    const ctrl$ = new Subject();
+    const flow = adapter([{ _stream: input$ }], {
+      _stream: ctrl$,
+      _config: { blobExecutionContext: flowContext },
+      _ctrl_in: {
+        sid: ["stale-caller-spell"],
+      },
+    });
+    const outputPromise = firstValueFrom(flow._stream);
+    const ctrlPromise = firstValueFrom(flow._control._stream);
+
+    ctrl$.next({ frame: 1 });
+
+    expect(await outputPromise).toMatchObject({
+      schemaVersion: "ghostos.blob_data_file.v1",
+      objectId: "report",
+    });
+    await ctrlPromise;
+
+    const requestBody = JSON.parse(fetchImpl.mock.calls[0][1].body);
+    expect(requestBody).toMatchObject({
+      schemaVersion: "leafgon.blob_delegated_request.v1",
+      callerGraphDomainId: "caller-domain",
+      callerGraphAppId: "caller-app",
+      callerLeafspellNodeId: "caller-spell-from-trace",
+      callerLeafgraphNodeId: "caller-leafgraph-from-trace",
     });
   });
 
