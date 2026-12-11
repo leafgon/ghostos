@@ -875,6 +875,74 @@ describe("leafelement:blob contract helpers", () => {
     expect(requestBody).not.toHaveProperty("callerLeafgraphNodeId");
   });
 
+  it("does not infer caller leafgraph id from contextual lambda node ids", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        body: {
+          schemaVersion: "ghostos.blob_data_file.v1",
+          blobElementId: "provider-blob",
+          objectId: "report",
+          objectType: "file",
+          contentType: "application/json",
+          contentLength: 42,
+          contentHash: HASH_A,
+          assetRevision: 1,
+          inlineJson: { status: "ok" },
+        },
+      }),
+    );
+    const flowContext = createContext({
+      graphDomainId: "breezyforest",
+      graphAppId: "test2",
+      providerGraphDomainId: "breezyforest",
+      providerGraphAppId: "test1",
+      blobElementId: "provider-blob",
+      callerLeafspellNodeId: "caller-leafspell",
+      blobStorageAdapter: createLeafServerBlobStorageAdapter({
+        baseUrl: "https://www.leafgon.com",
+        fetchImpl,
+      }),
+    });
+    const adapter = blobProps({
+      _refnode: "provider-blob",
+      _rtcontext: {
+        contextuallambda: ["not-a-leafgraph", "caller-leafspell"],
+      },
+    }).leaflogic;
+    const input$ = new BehaviorSubject(
+      fetchBottle("report", { blobElementId: "provider-blob", inlineJson: true }),
+    );
+    const ctrl$ = new Subject();
+    const flow = adapter([{ _stream: input$ }], {
+      _stream: ctrl$,
+      _config: { blobExecutionContext: flowContext },
+    });
+    const outputPromise = firstValueFrom(flow._stream);
+    const ctrlPromise = firstValueFrom(flow._control._stream);
+
+    ctrl$.next({ frame: 1 });
+
+    expect(await outputPromise).toMatchObject({
+      schemaVersion: "ghostos.blob_data_file.v1",
+      objectId: "report",
+    });
+    await ctrlPromise;
+    const requestBody = JSON.parse(fetchImpl.mock.calls[0][1].body);
+    expect(requestBody).toMatchObject({
+      schemaVersion: "leafgon.blob_delegated_request.v1",
+      callerGraphDomainId: "breezyforest",
+      callerGraphAppId: "test2",
+      callerLeafspellNodeId: "caller-leafspell",
+      bottle: {
+        schemaVersion: FETCH_SCHEMA_VERSION,
+        blobElementId: "provider-blob",
+        objectId: "report",
+        inlineJson: true,
+      },
+    });
+    expect(requestBody).not.toHaveProperty("callerLeafgraphNodeId");
+  });
+
   it("passes delegated caller topology into blob fetch adapter input", async () => {
     const adapter = {
       resolveRuntimeFileRef: vi.fn(),

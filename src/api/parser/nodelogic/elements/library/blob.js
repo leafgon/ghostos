@@ -633,19 +633,6 @@ const resolveCallerLeafgraphNodeId = ({
     }
     return traceRefnode;
   }
-
-  const providerBlobNodeId = normalizeOptionalNodeId(streamCache?._refnode);
-  const lambdaSources = [streamCache?._rtcontext?.contextuallambda, streamCache?._rtcontext?.nodelambda];
-  for (const source of lambdaSources) {
-    const candidates = Array.isArray(source) ? source : [];
-    for (const candidate of candidates) {
-      const nodeId = normalizeOptionalNodeId(candidate);
-      if (!nodeId || nodeId === callerLeafspellNodeId || nodeId === providerBlobNodeId) {
-        continue;
-      }
-      return nodeId;
-    }
-  }
   return undefined;
 };
 
