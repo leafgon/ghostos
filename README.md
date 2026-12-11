@@ -18,7 +18,7 @@ npm i ghostos
 `doelementio`/`doiframeio` helpers are available as:
 
 - `ghostos/elementio` (subpackage export from this package)
-- `@ghostos/elementio` (standalone npm package)
+- `@leafgon/elementio` (standalone npm package)
 
 Examples:
 
@@ -32,24 +32,24 @@ installElementIOBridge({
 ```
 
 ```js
-import { installElementIOBridge } from "@ghostos/elementio";
+import { installElementIOBridge } from "@leafgon/elementio";
 ```
 
 ```html
 <script type="module">
-  import { installElementIOBridge } from "https://esm.sh/@ghostos/elementio@0.2.40";
+  import { installElementIOBridge } from "https://esm.sh/@leafgon/elementio@0.2.41";
   installElementIOBridge();
 </script>
 ```
 
 ```html
 <script type="module">
-  import { installElementIOBridge } from "https://cdn.jsdelivr.net/npm/@ghostos/elementio@0.2.40/+esm";
+  import { installElementIOBridge } from "https://cdn.jsdelivr.net/npm/@leafgon/elementio@0.2.41/+esm";
   installElementIOBridge();
 </script>
 ```
 
-For browser CDN usage, pin exact package versions. `@ghostos/elementio` is
+For browser CDN usage, pin exact package versions. `@leafgon/elementio` is
 published to npm; `jsDelivr` mirrors npm automatically (no `jsDelivr` account
 needed).
 

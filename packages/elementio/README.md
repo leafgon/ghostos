@@ -1,18 +1,18 @@
-# @ghostos/elementio
+# @leafgon/elementio
 
-`@ghostos/elementio` is the reusable browser bridge for posting LEAF iframe UI
+`@leafgon/elementio` is the reusable browser bridge for posting LEAF iframe UI
 events (`elementio`, `iframeio`, and `screenio`) to a parent host.
 
 ## Install
 
 ```bash
-npm i @ghostos/elementio
+npm i @leafgon/elementio
 ```
 
 ## ESM usage
 
 ```js
-import { installElementIOBridge } from "@ghostos/elementio";
+import { installElementIOBridge } from "@leafgon/elementio";
 
 installElementIOBridge({
   id: "my-iframe",
@@ -26,7 +26,7 @@ doelementio({ _bname: "clicked", _content: { section: "hero" } });
 
 ```html
 <script type="module">
-  import { installElementIOBridge } from "https://esm.sh/@ghostos/elementio@0.2.40";
+  import { installElementIOBridge } from "https://esm.sh/@leafgon/elementio@0.2.41";
 
   installElementIOBridge({
     id: "my-iframe",
@@ -41,7 +41,7 @@ Equivalent `jsDelivr` browser import:
 
 ```html
 <script type="module">
-  import { installElementIOBridge } from "https://cdn.jsdelivr.net/npm/@ghostos/elementio@0.2.40/+esm";
+  import { installElementIOBridge } from "https://cdn.jsdelivr.net/npm/@leafgon/elementio@0.2.41/+esm";
 
   installElementIOBridge();
 </script>
@@ -49,7 +49,7 @@ Equivalent `jsDelivr` browser import:
 
 ## CDN usage guidance
 
-- Pin exact versions (`@0.2.40`) instead of `latest` to avoid unexpected
+- Pin exact versions (`@0.2.41`) instead of `latest` to avoid unexpected
   breakage.
 - `jsDelivr` can be used directly from HTML with native browser ESM imports.
 - You do not publish to `jsDelivr` directly. Publish to npm, then `jsDelivr`
@@ -59,10 +59,11 @@ Equivalent `jsDelivr` browser import:
 
 ```bash
 cd packages/elementio
-npm publish --access public
+npm publish --access public --no-provenance
 ```
 
-Note: no `jsDelivr` account is required.
+Note: no `jsDelivr` account is required. For provenance attestations, publish
+from supported CI instead of local CLI.
 
 ## GhostOS subpath equivalent
 
