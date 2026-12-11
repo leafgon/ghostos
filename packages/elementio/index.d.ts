@@ -49,11 +49,7 @@ export interface ElementIOBridge {
   doiframeio: (message: unknown, overrides?: BridgePostOverrides) => boolean;
   doelementio: (message: unknown, overrides?: BridgePostOverrides) => boolean;
   doscreenio: (message: unknown, overrides?: BridgePostOverrides) => boolean;
-  postBridgeMessage: (
-    type: string,
-    message: unknown,
-    overrides?: BridgePostOverrides,
-  ) => boolean;
+  postBridgeMessage: (type: string, message: unknown, overrides?: BridgePostOverrides) => boolean;
 }
 
 export function createBridgeMessage(input: {

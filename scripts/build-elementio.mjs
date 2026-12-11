@@ -46,4 +46,3 @@ for (const target of TYPE_TARGETS) {
 console.log(
   `Built elementio bridge artifacts: ${BUILD_TARGETS.map((target) => (target.cjs ? `${target.esm}, ${target.cjs}` : target.esm)).join("; ")}`,
 );
-

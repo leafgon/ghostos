@@ -135,4 +135,3 @@ describe("elementio bridge", () => {
     expect(bridge.id).toBe("iframe-install");
   });
 });
-

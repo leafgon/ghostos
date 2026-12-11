@@ -52,7 +52,7 @@ const createElementIOBridge = (options = {}) => {
     const targetWindow =
       overrides.targetWindow === undefined
         ? defaultTargetWindow
-        : resolveTargetWindow(overrides.targetWindow, host) ?? defaultTargetWindow;
+        : (resolveTargetWindow(overrides.targetWindow, host) ?? defaultTargetWindow);
     const targetOrigin = overrides.targetOrigin ?? defaultTargetOrigin;
     const id = resolveBridgeId(overrides.id, host) ?? defaultId;
     return postBridgeMessage({
@@ -113,4 +113,3 @@ export {
   createElementIOBridge,
   installElementIOBridge,
 };
-
