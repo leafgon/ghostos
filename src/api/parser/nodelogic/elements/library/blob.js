@@ -595,7 +595,7 @@ const resolveCallerLeafspellNodeId = ({ streamCache, controlflow, callerNamespac
   const sidSources = [streamCache?._ctrl_in?.sid, controlflow?._ctrl_in?.sid];
   for (const source of sidSources) {
     const candidates = Array.isArray(source) ? source : [];
-    for (let idx = 0; idx < candidates.length; idx += 1) {
+    for (let idx = candidates.length - 1; idx >= 0; idx -= 1) {
       const nodeId = normalizeOptionalNodeId(candidates[idx]);
       if (nodeId) {
         return nodeId;
