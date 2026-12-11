@@ -13,6 +13,46 @@ npm i ghostos
 - Node.js `>=24.0.0`
 - ESM environment (package `type: module`)
 
+## ElementIO bridge package
+
+`doelementio`/`doiframeio` helpers are available as:
+
+- `ghostos/elementio` (subpackage export from this package)
+- `@ghostos/elementio` (standalone npm package)
+
+Examples:
+
+```js
+import { installElementIOBridge } from "ghostos/elementio";
+
+installElementIOBridge({
+  id: "frame-1",
+  targetOrigin: "https://www.leafgon.com",
+});
+```
+
+```js
+import { installElementIOBridge } from "@ghostos/elementio";
+```
+
+```html
+<script type="module">
+  import { installElementIOBridge } from "https://esm.sh/@ghostos/elementio@0.2.38";
+  installElementIOBridge();
+</script>
+```
+
+```html
+<script type="module">
+  import { installElementIOBridge } from "https://cdn.jsdelivr.net/npm/@ghostos/elementio@0.2.38/+esm";
+  installElementIOBridge();
+</script>
+```
+
+For browser CDN usage, pin exact package versions. `@ghostos/elementio` is
+published to npm; `jsDelivr` mirrors npm automatically (no `jsDelivr` account
+needed).
+
 ## Documentation
 
 - Docs map (start here): [Documentation index](https://github.com/leafgon/ghostos/blob/main/docs/README.md)

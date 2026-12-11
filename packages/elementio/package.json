@@ -1,0 +1,48 @@
+{
+  "name": "@ghostos/elementio",
+  "version": "0.2.38",
+  "description": "ElementIO iframe bridge helpers for LEAF web UIs",
+  "type": "module",
+  "main": "./index.js",
+  "module": "./index.js",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js",
+      "default": "./index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/leafgon/ghostos.git",
+    "directory": "packages/elementio"
+  },
+  "keywords": [
+    "leaf",
+    "ghostos",
+    "elementio",
+    "iframe",
+    "postmessage"
+  ],
+  "author": "Sunny Park",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/leafgon/ghostos/issues"
+  },
+  "homepage": "https://github.com/leafgon/ghostos/tree/main/packages/elementio#readme"
+}
