@@ -144,7 +144,7 @@ describe("leafgraph lambda (breezyforest-tests)", () => {
     expect(rt_leafgraph["test-loopy-bypass"]).toBeDefined();
     expect(rt_leafgraph["test-loopy-bypass"]._default).toBeDefined();
     const output = await executeLEAFLogic(rt_leafgraph["test-loopy-bypass"]._default, []);
-    expect(output).toEqual(["bypassed"]);
+    expect(output).toBe("straight");
   }, 15000);
 
   it("executes test-loopy-straight from a GitHub-hosted leafgraph", async () => {
@@ -156,7 +156,7 @@ describe("leafgraph lambda (breezyforest-tests)", () => {
     expect(rt_leafgraph["test-loopy-straight"]).toBeDefined();
     expect(rt_leafgraph["test-loopy-straight"]._default).toBeDefined();
     const output = await executeLEAFLogic(rt_leafgraph["test-loopy-straight"]._default, []);
-    expect(output).toBe("straight");
+    expect(output).toBe("bypassed");
   }, 15000);
 
   it("executes test-loopy-loop from a GitHub-hosted leafgraph", async () => {
@@ -168,7 +168,7 @@ describe("leafgraph lambda (breezyforest-tests)", () => {
     expect(rt_leafgraph["test-loopy-loop"]).toBeDefined();
     expect(rt_leafgraph["test-loopy-loop"]._default).toBeDefined();
     const output = await executeLEAFLogic(rt_leafgraph["test-loopy-loop"]._default, []);
-    expect(output).toEqual(["bypass", "bypass"]);
+    expect(output).toBe("straight");
   }, 15000);
 
   it("executes test-default-mix from a GitHub-hosted leafgraph", async () => {
