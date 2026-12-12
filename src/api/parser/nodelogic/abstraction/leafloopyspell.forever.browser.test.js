@@ -90,4 +90,53 @@ describe("leafloopyspell forever runtime", () => {
     emit("three", 250);
     expect(outputs).toEqual(["one", "two"]);
   });
+
+  it("keeps processing new data events after first control event in forever mode", async () => {
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: makeIdentityLeafLogic(),
+      "forever:1s": {},
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-1",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new ReplaySubject(1);
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$.pipe(map((value) => value)) }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const outputs = [];
+    output$obj._stream.subscribe((value) => {
+      outputs.push(value);
+    });
+    const controlSignals = [];
+    output$obj._control._stream.subscribe((value) => {
+      controlSignals.push(value);
+    });
+
+    dataIn$.next("one");
+    ctrlIn$.next({ event: "one" });
+    vi.advanceTimersByTime(10);
+
+    dataIn$.next("two");
+    vi.advanceTimersByTime(10);
+
+    dataIn$.next("three");
+    vi.advanceTimersByTime(10);
+
+    expect(outputs).toEqual(["one", "two", "three"]);
+    expect(controlSignals.length).toBeGreaterThan(0);
+
+    vi.advanceTimersByTime(1200);
+    dataIn$.next("four");
+    vi.advanceTimersByTime(10);
+
+    expect(outputs).toEqual(["one", "two", "three"]);
+  });
 });

@@ -4,6 +4,7 @@ import {
   withLatestFrom,
   filter,
   concatMap,
+  take,
   takeUntil,
   switchMap,
   share,
@@ -352,7 +353,22 @@ const _leafloopyspell = {
           let loopymetactrl$ = new BehaviorSubject(raceConditionError);
           let loopystopper$ = new ReplaySubject(1);
           let ctrl_in_cache = undefined;
-          const loopyctrl$ = throttled_ctrlflow$obj._stream.pipe(
+          const mergedinput$obj = mergeDataflows(input$objArr);
+          const foreverCtrl$ = throttled_ctrlflow$obj._stream.pipe(
+            take(1),
+            switchMap((_ctrl_in) => {
+              ctrl_in_cache = _ctrl_in;
+              idxcache = 0;
+              loopydata_cache = [];
+              return mergedinput$obj._stream.pipe(
+                map(() => ctrl_in_cache),
+                takeUntil(loopystopper$),
+              );
+            }),
+            takeUntil(loopystopper$),
+          );
+
+          const loopCtrl$ = throttled_ctrlflow$obj._stream.pipe(
             switchMap((_ctrl_in) => {
               //loopymetactrl$ = new ReplaySubject(1);
               //loopystopper$ = new ReplaySubject(1);
@@ -360,15 +376,15 @@ const _leafloopyspell = {
               ctrl_in_cache = _ctrl_in;
               idxcache = 0;
               loopydata_cache = [];
-              if (!is_forever) {
-                loop_started_at_ms = undefined;
-                clearForeverTimeout();
-              }
+              loop_started_at_ms = undefined;
+              clearForeverTimeout();
               loopymetactrl$.next(_ctrl_in); // pass thru the incoming ctrl signal, also acting as the first index call
               return loopymetactrl$;
             }),
             takeUntil(loopystopper$),
           );
+
+          const loopyctrl$ = is_forever ? foreverCtrl$ : loopCtrl$;
 
           const output$obj = driveDataflowByCtrlflow(
             { _stream: loopyctrl$ },
