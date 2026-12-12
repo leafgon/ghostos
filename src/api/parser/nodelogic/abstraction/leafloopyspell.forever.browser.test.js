@@ -1,0 +1,92 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ReplaySubject, Subject } from "rxjs";
+import { map } from "rxjs/operators";
+
+vi.mock("../../eta.js", () => ({
+  etaReduceLambdaGraphs: vi.fn(),
+}));
+
+import { etaReduceLambdaGraphs } from "../../eta.js";
+import { _leafloopyspell } from "./leafloopyspell.js";
+
+const createLambdaCtrl = () => ({
+  gos: {
+    etaTree: {
+      leafgraph: {
+        graph: {
+          dataflow: {
+            getNodeAttributes: () => ({ leafnode: { data: { leaf: { logic: { type: "leafloopyspell" } } } } }),
+          },
+        },
+      },
+    },
+  },
+});
+
+const makeIdentityLeafLogic = () => (input$objArr, controlflow$obj) => ({
+  _stream: input$objArr[0]._stream,
+  _control: {
+    _stream: controlflow$obj._stream,
+  },
+});
+
+describe("leafloopyspell forever runtime", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:10.000Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("processes incoming events until forever timeout then stops", async () => {
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: makeIdentityLeafLogic(),
+      "forever:1s": {},
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-1",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new ReplaySubject(1);
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic(
+      [{ _stream: dataIn$.pipe(map((value) => value)) }],
+      { _stream: ctrlIn$, _config: {} },
+    );
+
+    const outputs = [];
+    output$obj._stream.subscribe((value) => {
+      outputs.push(value);
+    });
+    const controlSignals = [];
+    output$obj._control._stream.subscribe((value) => {
+      controlSignals.push(value);
+    });
+
+    const emit = (value, advanceMs = 0) => {
+      if (advanceMs > 0) vi.advanceTimersByTime(advanceMs);
+      dataIn$.next(value);
+      ctrlIn$.next({ event: value });
+      vi.advanceTimersByTime(10);
+    };
+
+    emit("one");
+    emit("two", 250);
+
+    expect(outputs).toEqual(["one", "two"]);
+    expect(controlSignals.length).toBeGreaterThan(0);
+
+    vi.advanceTimersByTime(1200);
+
+    emit("three", 250);
+    expect(outputs).toEqual(["one", "two"]);
+  });
+});
+
