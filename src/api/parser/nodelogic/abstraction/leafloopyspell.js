@@ -86,6 +86,15 @@ const parseForeverLoopConfig = (dict) => {
   };
 };
 
+const parseAwaitLoopTimeoutConfig = (dict) => {
+  const foreverLoopConfig = parseForeverLoopConfig(dict);
+  if (foreverLoopConfig.enabled) return foreverLoopConfig;
+  return {
+    enabled: true,
+    timeoutMs: DEFAULT_FOREVER_TIMEOUT_MS,
+  };
+};
+
 const hasForeverTimedOut = (loopStartedAtMs, foreverLoopConfig) => {
   if (!foreverLoopConfig?.enabled) return false;
   if (loopStartedAtMs === undefined) return false;
@@ -180,6 +189,7 @@ const _leafloopyspell = {
 
       const loopcount = getLargestCount(reduced_lambda_obj);
       const foreverLoopConfig = parseForeverLoopConfig(reduced_lambda_obj);
+      const awaitLoopTimeoutConfig = parseAwaitLoopTimeoutConfig(reduced_lambda_obj);
       const is_forever = foreverLoopConfig.enabled;
       const effectiveLoopcount = is_forever ? 1 : loopcount;
       const ctrlflowThrottleGate = createThrottleGate();
@@ -503,9 +513,9 @@ const _leafloopyspell = {
           };
 
           const startForeverTimeout = () => {
-            if (!is_forever || loop_started_at_ms === undefined) return;
+            if (loop_started_at_ms === undefined) return;
             if (forever_timeout_subs !== undefined && !forever_timeout_subs.closed) return;
-            forever_timeout_subs = timer(foreverLoopConfig.timeoutMs)
+            forever_timeout_subs = timer(awaitLoopTimeoutConfig.timeoutMs)
               .pipe(takeUntil(loopystopper$))
               .subscribe(() => {
                 console.log("leafloopyspell forever timeout reached, stopping loopy spell...");
@@ -633,7 +643,7 @@ const _leafloopyspell = {
                   map((_exit_cond) => {
                     const loop_timed_out = hasForeverTimedOut(
                       loop_started_at_ms,
-                      foreverLoopConfig,
+                      awaitLoopTimeoutConfig,
                     );
                     const should_exit = Boolean(_exit_cond) || loop_timed_out;
                     if (should_exit) {
@@ -777,4 +787,10 @@ const _leafloopyspell = {
     },
 };
 
-export { _leafloopyspell, parseForeverLoopConfig, hasForeverTimedOut, resolveLoopyPostOutput };
+export {
+  _leafloopyspell,
+  parseForeverLoopConfig,
+  parseAwaitLoopTimeoutConfig,
+  hasForeverTimedOut,
+  resolveLoopyPostOutput,
+};

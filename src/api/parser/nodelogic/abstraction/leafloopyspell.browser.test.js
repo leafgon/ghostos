@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   hasForeverTimedOut,
+  parseAwaitLoopTimeoutConfig,
   parseForeverLoopConfig,
   resolveLoopyPostOutput,
 } from "./leafloopyspell.js";
@@ -32,6 +33,15 @@ describe("leafloopyspell helper logic", () => {
     expect(parseForeverLoopConfig({ forevermore: {} })).toEqual({
       enabled: false,
       timeoutMs: 60 * 1000,
+    });
+
+    expect(parseAwaitLoopTimeoutConfig({})).toEqual({
+      enabled: true,
+      timeoutMs: 60 * 1000,
+    });
+    expect(parseAwaitLoopTimeoutConfig({ "forever:2h": {} })).toEqual({
+      enabled: true,
+      timeoutMs: 2 * 60 * 60 * 1000,
     });
   });
 
