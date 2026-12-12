@@ -10,7 +10,7 @@ import {
   finalize,
 } from "rxjs/operators";
 import { mergeDataflows } from "../../../utils/leafdataflow.js";
-import { from, BehaviorSubject, ReplaySubject, Subject } from "rxjs";
+import { from, timer, BehaviorSubject, ReplaySubject, Subject } from "rxjs";
 //import { red } from '@mui/material/colors';
 import { isPositiveWholeNumberStr } from "../../predicates.js";
 import { driveDataflowByCtrlflow, executeLEAFLogic } from "../../leaf.js";
@@ -288,6 +288,31 @@ const _leafloopyspell = {
           let idxcache = 0;
           let loopydata_cache = [];
           let loop_started_at_ms = undefined;
+          let forever_timeout_subs = undefined;
+
+          const clearForeverTimeout = () => {
+            if (forever_timeout_subs !== undefined && !forever_timeout_subs.closed) {
+              forever_timeout_subs.unsubscribe();
+            }
+            forever_timeout_subs = undefined;
+          };
+
+          const stopForeverLoop = () => {
+            clearForeverTimeout();
+            loopystopper$.next();
+          };
+
+          const startForeverTimeout = () => {
+            if (!is_forever || loop_started_at_ms === undefined) return;
+            if (forever_timeout_subs !== undefined && !forever_timeout_subs.closed) return;
+            forever_timeout_subs = timer(foreverLoopConfig.timeoutMs)
+              .pipe(takeUntil(loopystopper$))
+              .subscribe(() => {
+                console.log("leafloopyspell forever timeout reached, stopping loopy spell...");
+                stopForeverLoop();
+              });
+          };
+
           const preprocessfunc = (_data_in) => {
             //const _data_out = exitDataBus({_bus: _data_in});
             // spark_dev_note: 18/Jun/2023, TBD: to unbottle or not to unbottle
@@ -306,7 +331,10 @@ const _leafloopyspell = {
             // Now, the onus is on the LEAF construct designers (or users) to only go after the bottles that concern
             // their use cases, via using leafgate prior to passing data into leafloopyspell.
             const _data_out = _data_in;
-            if (loop_started_at_ms === undefined) loop_started_at_ms = Date.now();
+            if (loop_started_at_ms === undefined) {
+              loop_started_at_ms = Date.now();
+              startForeverTimeout();
+            }
             if (is_bypass && loopydata_cache.length === 0) loopydata_cache.push(_data_in);
             return _data_out;
           };
@@ -322,7 +350,10 @@ const _leafloopyspell = {
               ctrl_in_cache = _ctrl_in;
               idxcache = 0;
               loopydata_cache = [];
-              if (!is_forever) loop_started_at_ms = undefined;
+              if (!is_forever) {
+                loop_started_at_ms = undefined;
+                clearForeverTimeout();
+              }
               loopymetactrl$.next(_ctrl_in); // pass thru the incoming ctrl signal, also acting as the first index call
               return loopymetactrl$;
             }),
@@ -341,6 +372,9 @@ const _leafloopyspell = {
                 post: (_data) => {
                   idxcache += 1; // increment idx
                   const loop_timed_out = hasForeverTimedOut(loop_started_at_ms, foreverLoopConfig);
+                  if (loop_timed_out) {
+                    stopForeverLoop();
+                  }
                   if (!loop_timed_out && !is_forever && idxcache < effectiveLoopcount) {
                     loopymetactrl$.next(ctrl_in_cache); // next idx call
                   }
@@ -445,6 +479,40 @@ const _leafloopyspell = {
           let idxcache = 0;
           let loopydata_cache = [];
           let loop_started_at_ms = undefined;
+          let forever_timeout_subs = undefined;
+          let latest_data_cache = undefined;
+          let is_loop_stopped = false;
+
+          const clearForeverTimeout = () => {
+            if (forever_timeout_subs !== undefined && !forever_timeout_subs.closed) {
+              forever_timeout_subs.unsubscribe();
+            }
+            forever_timeout_subs = undefined;
+          };
+
+          const stopAwaitLoop = () => {
+            if (is_loop_stopped) return;
+            is_loop_stopped = true;
+            console.log("leafloopyspell exit condition met, stopping loopy spell subscription...");
+            if (latest_data_cache !== undefined) {
+              relay_data_out$.next(latest_data_cache[1]);
+              ctrl_in_cache = latest_data_cache[0];
+            }
+            clearForeverTimeout();
+            loopystopper$.next();
+          };
+
+          const startForeverTimeout = () => {
+            if (!is_forever || loop_started_at_ms === undefined) return;
+            if (forever_timeout_subs !== undefined && !forever_timeout_subs.closed) return;
+            forever_timeout_subs = timer(foreverLoopConfig.timeoutMs)
+              .pipe(takeUntil(loopystopper$))
+              .subscribe(() => {
+                console.log("leafloopyspell forever timeout reached, stopping loopy spell...");
+                stopAwaitLoop();
+              });
+          };
+
           const preprocessfunc = (_data_in) => {
             //const _data_out = exitDataBus({_bus: _data_in});
             // spark_dev_note: 18/Jun/2023, TBD: to unbottle or not to unbottle
@@ -463,7 +531,10 @@ const _leafloopyspell = {
             // Now, the onus is on the LEAF construct designers (or users) to only go after the bottles that concern
             // their use cases, via using leafgate prior to passing data into leafloopyspell.
             const _data_out = _data_in;
-            if (loop_started_at_ms === undefined) loop_started_at_ms = Date.now();
+            if (loop_started_at_ms === undefined) {
+              loop_started_at_ms = Date.now();
+              startForeverTimeout();
+            }
             if (is_bypass && loopydata_cache.length === 0) loopydata_cache.push(_data_in);
             return _data_out;
           };
@@ -503,6 +574,9 @@ const _leafloopyspell = {
               idxcache = 0;
               loopydata_cache = [];
               loop_started_at_ms = undefined;
+              latest_data_cache = undefined;
+              is_loop_stopped = false;
+              clearForeverTimeout();
               loopystopper$.next(); // kill any previously running loopyloop op subscription
 
               // now establish a loopyloop op subscription
@@ -533,12 +607,11 @@ const _leafloopyspell = {
                 },
               );
 
-              let _data_cache;
               op_subs = output$obj._control._stream
                 .pipe(
                   withLatestFrom(output$obj._stream),
                   switchMap((_combined_in) => {
-                    _data_cache = _combined_in;
+                    latest_data_cache = _combined_in;
 
                     // relay signals
                     //if (!is_last) {
@@ -564,14 +637,7 @@ const _leafloopyspell = {
                     );
                     const should_exit = Boolean(_exit_cond) || loop_timed_out;
                     if (should_exit) {
-                      console.log(
-                        "leafloopyspell exit condition met, stopping loopy spell subscription...",
-                      );
-                      //loopyctrl$.next(ctrl_in_cache);
-                      relay_data_out$.next(_data_cache[1]);
-                      //ctrl_in_cache = _data_cache[0];
-                      ctrl_in_cache = _data_cache[0];
-                      loopystopper$.next(); // kill the current loopyloop op subscription
+                      stopAwaitLoop();
                     }
                     return should_exit;
                   }),
@@ -623,6 +689,7 @@ const _leafloopyspell = {
             }),
             finalize(() => {
               console.log("Finally");
+              clearForeverTimeout();
               if (op_subs !== undefined) {
                 op_subs.unsubscribe();
                 op_subs = undefined;
