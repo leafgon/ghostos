@@ -181,6 +181,7 @@ const _leafloopyspell = {
       const loopcount = getLargestCount(reduced_lambda_obj);
       const foreverLoopConfig = parseForeverLoopConfig(reduced_lambda_obj);
       const is_forever = foreverLoopConfig.enabled;
+      const effectiveLoopcount = is_forever ? 1 : loopcount;
       const ctrlflowThrottleGate = createThrottleGate();
       const loopThrottleGate = createThrottleGate();
 
@@ -235,7 +236,7 @@ const _leafloopyspell = {
               }),
               filter((_data) => _data !== undefined),
               concatMap((_ctrl_in) => {
-                return from([...Array(loopcount).keys()]).pipe(
+                return from([...Array(effectiveLoopcount).keys()]).pipe(
                   map((_idx) => {
                     return { ..._ctrl_in, _label: { ..._ctrl_in._label, loopyidx: _idx } };
                   }),
@@ -321,7 +322,7 @@ const _leafloopyspell = {
               ctrl_in_cache = _ctrl_in;
               idxcache = 0;
               loopydata_cache = [];
-              loop_started_at_ms = undefined;
+              if (!is_forever) loop_started_at_ms = undefined;
               loopymetactrl$.next(_ctrl_in); // pass thru the incoming ctrl signal, also acting as the first index call
               return loopymetactrl$;
             }),
@@ -340,7 +341,7 @@ const _leafloopyspell = {
                 post: (_data) => {
                   idxcache += 1; // increment idx
                   const loop_timed_out = hasForeverTimedOut(loop_started_at_ms, foreverLoopConfig);
-                  if (!loop_timed_out && (is_forever || idxcache < loopcount)) {
+                  if (!loop_timed_out && !is_forever && idxcache < effectiveLoopcount) {
                     loopymetactrl$.next(ctrl_in_cache); // next idx call
                   }
 
@@ -350,7 +351,7 @@ const _leafloopyspell = {
                     invokeOutput: _data,
                     loopydata_cache,
                     idxcache,
-                    loopcount,
+                    loopcount: effectiveLoopcount,
                   });
                   loopydata_cache = resolvedOutput.loopydata_cache;
                   idxcache = resolvedOutput.idxcache;
