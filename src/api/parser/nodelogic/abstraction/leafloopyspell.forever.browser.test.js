@@ -15,7 +15,9 @@ const createLambdaCtrl = () => ({
       leafgraph: {
         graph: {
           dataflow: {
-            getNodeAttributes: () => ({ leafnode: { data: { leaf: { logic: { type: "leafloopyspell" } } } } }),
+            getNodeAttributes: () => ({
+              leafnode: { data: { leaf: { logic: { type: "leafloopyspell" } } } },
+            }),
           },
         },
       },
@@ -56,10 +58,10 @@ describe("leafloopyspell forever runtime", () => {
 
     const dataIn$ = new ReplaySubject(1);
     const ctrlIn$ = new Subject();
-    const output$obj = dataflowlogic(
-      [{ _stream: dataIn$.pipe(map((value) => value)) }],
-      { _stream: ctrlIn$, _config: {} },
-    );
+    const output$obj = dataflowlogic([{ _stream: dataIn$.pipe(map((value) => value)) }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
 
     const outputs = [];
     output$obj._stream.subscribe((value) => {
@@ -89,4 +91,3 @@ describe("leafloopyspell forever runtime", () => {
     expect(outputs).toEqual(["one", "two"]);
   });
 });
-
