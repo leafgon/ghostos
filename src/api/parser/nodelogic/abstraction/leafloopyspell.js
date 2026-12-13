@@ -520,7 +520,10 @@ const _leafloopyspell = {
             ),
           };
 
-          if (hasAwaitLabel && !(reduced_lambda_obj.await && "_default" in reduced_lambda_obj.await)) {
+          if (
+            hasAwaitLabel &&
+            !(reduced_lambda_obj.await && "_default" in reduced_lambda_obj.await)
+          ) {
             console.error(
               `LEAF Error: _leafloopyspell() in await mode called without a default dataflow component graph definition.`,
             );
@@ -627,10 +630,9 @@ const _leafloopyspell = {
           const await_data_input$ = new Subject();
           const await_ctrl_input$ = new Subject();
           const await_output$obj = hasAwaitLabel
-            ? reduced_lambda_obj.await._default(
-                [{ _stream: await_data_input$ }],
-                { _stream: await_ctrl_input$ },
-              )
+            ? reduced_lambda_obj.await._default([{ _stream: await_data_input$ }], {
+                _stream: await_ctrl_input$,
+              })
             : {
                 _stream: await_data_input$.pipe(
                   map(() => false),
@@ -698,7 +700,10 @@ const _leafloopyspell = {
                 .pipe(takeUntil(loopystopper$))
                 .subscribe({
                   error: (_error) => {
-                    console.error("leafloopyspell in await mode had a control stream error: ", _error);
+                    console.error(
+                      "leafloopyspell in await mode had a control stream error: ",
+                      _error,
+                    );
                     stopAwaitLoop();
                   },
                 });
@@ -762,19 +767,17 @@ const _leafloopyspell = {
                   },
                 });
 
-              data_input_subs = mergedinput$obj._stream
-                .pipe(takeUntil(loopystopper$))
-                .subscribe({
-                  next: (_data_in) => {
-                    if (is_loop_stopped) return;
-                    loopymetadata$.next(_data_in);
-                    loopymetactrl$.next(ctrl_in_cache);
-                  },
-                  error: (_error) => {
-                    console.error("leafloopyspell in await mode had a data input error: ", _error);
-                    stopAwaitLoop();
-                  },
-                });
+              data_input_subs = mergedinput$obj._stream.pipe(takeUntil(loopystopper$)).subscribe({
+                next: (_data_in) => {
+                  if (is_loop_stopped) return;
+                  loopymetadata$.next(_data_in);
+                  loopymetactrl$.next(ctrl_in_cache);
+                },
+                error: (_error) => {
+                  console.error("leafloopyspell in await mode had a data input error: ", _error);
+                  stopAwaitLoop();
+                },
+              });
 
               //return _ctrl_in;
               return loopyctrl$;
