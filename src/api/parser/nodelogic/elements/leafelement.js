@@ -1,6 +1,6 @@
 import { etaReduceLambdaGraphs } from "../../eta.js";
-import { concatMap, map, startWith } from "rxjs/operators";
-import { of, combineLatest } from "rxjs";
+import { concatMap, map, startWith, withLatestFrom, share } from "rxjs/operators";
+import { of, combineLatest, zip } from "rxjs";
 import { executeLEAFLogicInSync, driveDataflowByCtrlflow } from "../../leaf.js";
 import axios from "axios";
 
@@ -10,6 +10,56 @@ import axios from "axios";
 import { ElemCacheKeyLUT, initStdElementProps } from "./library/index.js";
 import { doBottle } from "../datautils/bottling.js";
 import { encodeUnicode } from "../../../utils/leafbase64.js";
+import { resolveRuntimeExecutionPolicy } from "../../runtime/policyExecution.js";
+
+const LEAFELEMENT_POLICY_BUILD_DEFAULTS = Object.freeze({
+  featureFlags: Object.freeze({
+    defaultTriggerMode: "legacy",
+  }),
+});
+const LEAFELEMENT_POLICY_TARGET_KEYS = Object.freeze(
+  new Map([
+    ["html", "leafelement:html"],
+    ["editor", "leafelement:editor"],
+    ["prompt", "leafelement:prompt"],
+    ["form", "leafelement:form"],
+    ["media", "leafelement:media"],
+    ["mediaplayer", "leafelement:media"],
+  ]),
+);
+
+const resolveLeafElementRuntimeExecution = ({ elementname, controlflowObj } = {}) => {
+  const runtimeTargetKey = LEAFELEMENT_POLICY_TARGET_KEYS.get(elementname);
+  if (!runtimeTargetKey) {
+    return Object.freeze({ mode: "legacy" });
+  }
+
+  return resolveRuntimeExecutionPolicy({
+    runtimeTargetKey,
+    runtimeConfig: controlflowObj?._config,
+    buildDefaults: LEAFELEMENT_POLICY_BUILD_DEFAULTS,
+    targetPolicy: {
+      trigger: "data",
+    },
+    legacyPolicy: {
+      trigger: "any-input",
+    },
+  });
+};
+
+const createDataTriggeredControlStream = ({ inputObjs = [], controlflowObj } = {}) => {
+  const inputStreams = inputObjs
+    .map((_obj) => _obj?._stream)
+    .filter((_) => typeof _?.pipe === "function");
+  if (inputStreams.length === 0) return controlflowObj?._stream;
+
+  const inflowData$ = inputStreams.length > 1 ? zip(...inputStreams) : inputStreams[0];
+  return inflowData$.pipe(
+    withLatestFrom(controlflowObj._stream),
+    map(([_dataIn, ctrlIn]) => ctrlIn),
+    share(),
+  );
+};
 
 //const initWASMModule = _.memoize(async (_refnode, _elemfunc) => {
 //    const module = new Object();
@@ -165,7 +215,32 @@ const _leafelement = {
           );
         };
 
-        const inflow_ctrl$ = _cachecommondata(controlflow$obj._stream); //.pipe(multicast(()=>new Subject()));
+        const runtime_input$objArr =
+          elementname === "hermes"
+            ? input$objArr.map((_input) => {
+                return {
+                  ..._input,
+                  _stream: _input._stream.pipe(startWith(undefined)),
+                };
+              })
+            : input$objArr;
+
+        const runtimeExecution = resolveLeafElementRuntimeExecution({
+          elementname,
+          controlflowObj: controlflow$obj,
+        });
+        const isPolicyDataTriggeredMode = runtimeExecution.mode === "policy";
+        const runtimeControlflow$obj = isPolicyDataTriggeredMode
+          ? {
+              ...controlflow$obj,
+              _stream: createDataTriggeredControlStream({
+                inputObjs: runtime_input$objArr,
+                controlflowObj: controlflow$obj,
+              }),
+            }
+          : controlflow$obj;
+
+        const inflow_ctrl$ = _cachecommondata(runtimeControlflow$obj._stream); //.pipe(multicast(()=>new Subject()));
 
         const _preprocessflow = (_ctrl_in$) => {
           return _ctrl_in$.pipe(
@@ -536,16 +611,6 @@ const _leafelement = {
           // currently leafelement of type prompt supports this feature.
           lambdactrl.gos.etaTree.leafio.elementioLUT[refnode] = _std_elements_props.elementio$;
         }
-        const runtime_input$objArr =
-          elementname === "hermes"
-            ? input$objArr.map((_input) => {
-                return {
-                  ..._input,
-                  _stream: _input._stream.pipe(startWith(undefined)),
-                };
-              })
-            : input$objArr;
-
         const output$obj = driveDataflowByCtrlflow(
           {
             _stream: inflow_ctrl$,
