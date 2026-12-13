@@ -17,9 +17,10 @@ const LEAFELEMENT_POLICY_BUILD_DEFAULTS = Object.freeze({
     defaultTriggerMode: "legacy",
   }),
 });
+const LEAFELEMENT_POLICY_ADAPTERS = Object.freeze(new Set(["html", "editor"]));
 
 const resolveLeafElementRuntimeExecution = ({ elementname, controlflowObj } = {}) => {
-  if (elementname !== "html") {
+  if (!LEAFELEMENT_POLICY_ADAPTERS.has(elementname)) {
     return Object.freeze({ mode: "legacy" });
   }
 
