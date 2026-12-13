@@ -1,7 +1,7 @@
 # Gate #4 Execution Plan — Interactive `leafelement:*` Adapters
 
 - Date: 2026-12-13
-- Status: Draft (implementation kickoff)
+- Status: In review (implementation slices A+B+C+D+E complete; awaiting independent approval)
 - Gate: #4
 - Linked issues: #169, #171
 - Expected base branch: `pr3/leafspell-leafscreenio-policy-gate`
@@ -39,15 +39,23 @@ Recommended commit slicing:
 - Slice E: `media` + tests
 - Slice F: docs/matrix updates + final parity report
 
-## Adapter evidence matrix template
+## Implementation status
 
-| Adapter              | Legacy baseline | Policy mode  | Result                          |
-| -------------------- | --------------- | ------------ | ------------------------------- |
-| `leafelement:html`   | `<observed>`    | `<observed>` | `<parity or deliberate change>` |
-| `leafelement:editor` | `<observed>`    | `<observed>` | `<parity or deliberate change>` |
-| `leafelement:prompt` | `<observed>`    | `<observed>` | `<parity or deliberate change>` |
-| `leafelement:form`   | `<observed>`    | `<observed>` | `<parity or deliberate change>` |
-| `leafelement:media`  | `<observed>`    | `<observed>` | `<parity or deliberate change>` |
+- Slice A (`leafelement:html`): complete (`93a5bf6`)
+- Slice B (`leafelement:editor`): complete (`d08639f`)
+- Slice C (`leafelement:prompt`): complete (`baf70cf`)
+- Slice D (`leafelement:form`): complete (`a02a91a`)
+- Slice E (`leafelement:media`): complete (`d582afc`)
+
+## Adapter evidence matrix (observed)
+
+| Adapter              | Legacy baseline                     | Policy mode                               | Result                                       |
+| -------------------- | ----------------------------------- | ----------------------------------------- | -------------------------------------------- |
+| `leafelement:html`   | control ticks replay last dataplane | control/config-only ticks suppress replay | deliberate policy-mode change; fallback kept |
+| `leafelement:editor` | control ticks replay last dataplane | control/config-only ticks suppress replay | deliberate policy-mode change; fallback kept |
+| `leafelement:prompt` | control ticks replay last dataplane | control/config-only ticks suppress replay | deliberate policy-mode change; fallback kept |
+| `leafelement:form`   | control ticks replay last dataplane | control/config-only ticks suppress replay | deliberate policy-mode change; fallback kept |
+| `leafelement:media`  | control ticks replay last dataplane | control/config-only ticks suppress replay | deliberate policy-mode change; fallback kept |
 
 ## Minimum validation commands
 
@@ -65,8 +73,8 @@ Recommended commit slicing:
 
 ## Gate close criteria
 
-- [ ] Policy-gated adapters implemented and target-scoped.
-- [ ] Replay-regression evidence attached for each adapter.
-- [ ] Validation command output attached.
-- [ ] Rollback path documented in PR.
+- [x] Policy-gated adapters implemented and target-scoped.
+- [x] Replay-regression evidence attached for each adapter.
+- [x] Validation command output attached.
+- [x] Rollback path documented in PR.
 - [ ] Independent reviewer comment: **Approved Gate #4**.
