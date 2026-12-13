@@ -1,10 +1,11 @@
 import { etaReduceLambdaGraphs } from "../../eta.js";
 //import { TIMEOUTBEHAVIOR_BESTEFFORT, combineDataflows, exitDataBus, mergeDataflows, chronosDataflow, CHRONOSTYPE_SYNC } from '../../../utils/leafdataflow';
 import { map, share, switchMap, withLatestFrom, finalize } from "rxjs/operators";
-import { Subject, merge } from "rxjs";
+import { Subject, merge, zip } from "rxjs";
 import { driveDataflowByCtrlflow, timeoutPromise } from "../../leaf.js";
 import { isBottle } from "../../predicates.js";
 import { doBottle } from "../datautils/bottling.js";
+import { resolveRuntimeExecutionPolicy } from "../../runtime/policyExecution.js";
 
 const getEtaContext = (_lambda_obj) => {
   const keywordlist = Object.keys(_lambda_obj)
@@ -47,6 +48,40 @@ const _lookupSpellBook =
 
 const GENERIC_SPELL_BNAME = "cast-spell";
 const GENERIC_SPELLNAME = "{*}";
+const LEAFSPELL_RUNTIME_TARGET_KEY = "node:leafspell";
+const LEAFSPELL_POLICY_BUILD_DEFAULTS = Object.freeze({
+  featureFlags: Object.freeze({
+    defaultTriggerMode: "legacy",
+  }),
+});
+
+const resolveLeafSpellRuntimeExecution = ({ controlflowObj } = {}) => {
+  return resolveRuntimeExecutionPolicy({
+    runtimeTargetKey: LEAFSPELL_RUNTIME_TARGET_KEY,
+    runtimeConfig: controlflowObj?._config,
+    buildDefaults: LEAFSPELL_POLICY_BUILD_DEFAULTS,
+    targetPolicy: {
+      trigger: "data",
+    },
+    legacyPolicy: {
+      trigger: "any-input",
+    },
+  });
+};
+
+const createDataTriggeredControlStream = ({ inputObjs = [], controlflowObj } = {}) => {
+  const inputStreams = inputObjs
+    .map((_obj) => _obj?._stream)
+    .filter((_) => typeof _?.pipe === "function");
+  if (inputStreams.length === 0) return controlflowObj?._stream;
+
+  const inflowData$ = inputStreams.length > 1 ? zip(...inputStreams) : inputStreams[0];
+  return inflowData$.pipe(
+    withLatestFrom(controlflowObj._stream),
+    map(([_dataIn, ctrlIn]) => ctrlIn),
+    share(),
+  );
+};
 
 const normalizeText = (value) => (typeof value === "string" ? value.trim() : "");
 
@@ -427,6 +462,19 @@ const _leafspell = {
 
       return (input$objArr, controlflow$obj) => {
         // return a dataflow-scoped func
+        const runtimeExecution = resolveLeafSpellRuntimeExecution({
+          controlflowObj: controlflow$obj,
+        });
+        const isPolicyDataTriggeredMode = runtimeExecution.mode === "policy";
+        const runtimeControlflow$obj = isPolicyDataTriggeredMode
+          ? {
+              ...controlflow$obj,
+              _stream: createDataTriggeredControlStream({
+                inputObjs: input$objArr,
+                controlflowObj: controlflow$obj,
+              }),
+            }
+          : controlflow$obj;
 
         //if (!(spelldef && '_default' in spelldef)) {
         //    console.error(`LEAF Error: _leafspell() called with spellname ${spellname} is missing a default dataflow component graph definition.`);
@@ -795,7 +843,7 @@ const _leafspell = {
         //const consolidated_input$objArr = [combineDataflows(refnode, input$objArr)];
         //const consolidated_input$objArr = [{_stream: chronosDataflow(controlflow$obj._stream, input$objArr.map(_$obj=>_$obj._stream), false, CHRONOSTYPE_SYNC, {time: 20000}, TIMEOUTBEHAVIOR_BESTEFFORT, {...node_context})}];
         const output$obj = driveDataflowByCtrlflow(
-          controlflow$obj,
+          runtimeControlflow$obj,
           input$objArr,
           undefined,
           { ...node_context, metastep: "executing spell " + spellname },

@@ -1,9 +1,45 @@
 import { etaReduceLambdaGraphs } from "../../eta.js";
-import { withLatestFrom, switchMap, share } from "rxjs/operators";
+import { withLatestFrom, switchMap, share, map } from "rxjs/operators";
 import { driveDataflowByCtrlflow } from "../../leaf.js";
 import { doBottle, doUnbottle } from "../datautils/bottling.js";
-import { Subject, of } from "rxjs";
+import { Subject, of, zip } from "rxjs";
 import { mergeDataflows } from "../../../utils/leafdataflow.js";
+import { resolveRuntimeExecutionPolicy } from "../../runtime/policyExecution.js";
+
+const LEAFSCREENIO_RUNTIME_TARGET_KEY = "node:leafscreenio";
+const LEAFSCREENIO_POLICY_BUILD_DEFAULTS = Object.freeze({
+  featureFlags: Object.freeze({
+    defaultTriggerMode: "legacy",
+  }),
+});
+
+const resolveLeafScreenioRuntimeExecution = ({ controlflowObj } = {}) => {
+  return resolveRuntimeExecutionPolicy({
+    runtimeTargetKey: LEAFSCREENIO_RUNTIME_TARGET_KEY,
+    runtimeConfig: controlflowObj?._config,
+    buildDefaults: LEAFSCREENIO_POLICY_BUILD_DEFAULTS,
+    targetPolicy: {
+      trigger: "data",
+    },
+    legacyPolicy: {
+      trigger: "any-input",
+    },
+  });
+};
+
+const createDataTriggeredControlStream = ({ inputObjs = [], controlflowObj } = {}) => {
+  const inputStreams = inputObjs
+    .map((_obj) => _obj?._stream)
+    .filter((_) => typeof _?.pipe === "function");
+  if (inputStreams.length === 0) return controlflowObj?._stream;
+
+  const inflowData$ = inputStreams.length > 1 ? zip(...inputStreams) : inputStreams[0];
+  return inflowData$.pipe(
+    withLatestFrom(controlflowObj._stream),
+    map(([_dataIn, ctrlIn]) => ctrlIn),
+    share(),
+  );
+};
 
 const getIOChannel = (dict) => {
   if (!dict) return "appview"; // defaults to 'appview' channel
@@ -80,6 +116,19 @@ const _leafscreenio = {
 
       return (input$objArr, controlflow$obj) => {
         // identify function
+        const runtimeExecution = resolveLeafScreenioRuntimeExecution({
+          controlflowObj: controlflow$obj,
+        });
+        const isPolicyDataTriggeredMode = runtimeExecution.mode === "policy";
+        const runtimeControlflow$obj = isPolicyDataTriggeredMode
+          ? {
+              ...controlflow$obj,
+              _stream: createDataTriggeredControlStream({
+                inputObjs: input$objArr,
+                controlflowObj: controlflow$obj,
+              }),
+            }
+          : controlflow$obj;
 
         const _leafscreenio_postprocessfunc = (_data_in) => {
           //const _data_out = doUnbottle(undefined, _data_in); // unbottle all bottles
@@ -160,7 +209,7 @@ const _leafscreenio = {
         //const consolidated_input$objArr = [combineDataflows(refnode, input$objArr)];
         //const consolidated_input$objArr = [{_stream: chronosDataflow(controlflow$obj._stream, input$objArr.map(_$obj=>_$obj._stream), false, CHRONOSTYPE_SYNC, {time: 10000})}];
         const output$obj = driveDataflowByCtrlflow(
-          controlflow$obj,
+          runtimeControlflow$obj,
           input$objArr,
           undefined,
           { ...node_context, metastep: "invoking screenio" },
