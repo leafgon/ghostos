@@ -332,6 +332,115 @@ describe("leafloopyspell forever runtime", () => {
     expect(downstream.every((value) => value === eventA)).toBe(true);
   });
 
+  it("emits in-order dataplane events when node:leafloopyspell is opted into policy mode", async () => {
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: makeIdentityLeafLogic(),
+      "forever:1s": {},
+      bypass: {},
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-1",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {
+        featureFlags: {
+          enableTriggerPolicy: true,
+          defaultTriggerMode: "legacy",
+          dataTriggeredTargets: ["node:leafloopyspell"],
+        },
+      },
+    });
+
+    const downstream = [];
+    output$obj._control._stream
+      .pipe(
+        withLatestFrom(output$obj._stream),
+        map(([_ctrl, dataOut]) => dataOut),
+      )
+      .subscribe((value) => {
+        downstream.push(value);
+      });
+
+    const eventA = doBottle("elementio", { action: "click-a", topic: "hero" });
+    const eventB = doBottle("elementio", { action: "click-b", topic: "cards" });
+    const eventC = doBottle("elementio", { action: "click-c", topic: "footer" });
+
+    dataIn$.next(eventA);
+    ctrlIn$.next({ event: "tick-a" });
+    vi.advanceTimersByTime(10);
+    dataIn$.next(eventB);
+    ctrlIn$.next({ event: "tick-b" });
+    vi.advanceTimersByTime(10);
+    dataIn$.next(eventC);
+    ctrlIn$.next({ event: "tick-c" });
+    vi.advanceTimersByTime(10);
+
+    expect(downstream).toEqual([eventA, eventB, eventC]);
+  });
+
+  it("keeps legacy replay behavior when trigger policy is disabled", async () => {
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: makeIdentityLeafLogic(),
+      "forever:1s": {},
+      bypass: {},
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-1",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {
+        featureFlags: {
+          enableTriggerPolicy: false,
+          defaultTriggerMode: "legacy",
+          dataTriggeredTargets: ["node:leafloopyspell"],
+        },
+      },
+    });
+
+    const downstream = [];
+    output$obj._control._stream
+      .pipe(
+        withLatestFrom(output$obj._stream),
+        map(([_ctrl, dataOut]) => dataOut),
+      )
+      .subscribe((value) => {
+        downstream.push(value);
+      });
+
+    const eventA = doBottle("elementio", { action: "click-a", topic: "hero" });
+    const eventB = doBottle("elementio", { action: "click-b", topic: "cards" });
+    const eventC = doBottle("elementio", { action: "click-c", topic: "footer" });
+
+    dataIn$.next(eventA);
+    ctrlIn$.next({ event: "tick-a" });
+    vi.advanceTimersByTime(10);
+    dataIn$.next(eventB);
+    ctrlIn$.next({ event: "tick-b" });
+    vi.advanceTimersByTime(10);
+    dataIn$.next(eventC);
+    ctrlIn$.next({ event: "tick-c" });
+    vi.advanceTimersByTime(10);
+
+    expect(downstream.length).toBeGreaterThanOrEqual(3);
+    expect(downstream.every((value) => value === eventA)).toBe(true);
+  });
+
   it("treats forever-only label as implicit await:false until timeout", async () => {
     etaReduceLambdaGraphs.mockResolvedValue({
       "forever:1s": {},
