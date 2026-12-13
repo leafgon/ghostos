@@ -141,6 +141,43 @@ describe("leafloopyspell forever runtime", () => {
     expect(outputs).toEqual(["one", "two", "three"]);
   });
 
+  it("processes live Subject data after arming forever mode", async () => {
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: makeIdentityLeafLogic(),
+      "forever:1s": {},
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-1",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$.pipe(map((value) => value)) }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const outputs = [];
+    output$obj._stream.subscribe((value) => {
+      outputs.push(value);
+    });
+
+    ctrlIn$.next({ event: "arm" });
+    vi.advanceTimersByTime(10);
+
+    dataIn$.next("one");
+    vi.advanceTimersByTime(10);
+
+    dataIn$.next("two");
+    vi.advanceTimersByTime(10);
+
+    expect(outputs).toEqual(["one", "two"]);
+  });
+
   it("does not process control-only events after arming forever mode", async () => {
     etaReduceLambdaGraphs.mockResolvedValue({
       _default: makeIdentityLeafLogic(),

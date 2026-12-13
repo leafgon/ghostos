@@ -11,7 +11,7 @@ import {
   finalize,
 } from "rxjs/operators";
 import { mergeDataflows } from "../../../utils/leafdataflow.js";
-import { from, timer, BehaviorSubject, ReplaySubject, Subject } from "rxjs";
+import { from, timer, BehaviorSubject, ReplaySubject, Subject, Observable } from "rxjs";
 //import { red } from '@mui/material/colors';
 import { isPositiveWholeNumberStr } from "../../predicates.js";
 import { driveDataflowByCtrlflow, executeLEAFLogic } from "../../leaf.js";
@@ -100,6 +100,24 @@ const hasForeverTimedOut = (loopStartedAtMs, foreverLoopConfig) => {
   if (!foreverLoopConfig?.enabled) return false;
   if (loopStartedAtMs === undefined) return false;
   return Date.now() - loopStartedAtMs >= foreverLoopConfig.timeoutMs;
+};
+
+const autoDriveOutputByControl = (output$obj) => {
+  return {
+    _stream: new Observable((subscriber) => {
+      const ctrlSub = output$obj._control._stream.subscribe({
+        error: (_error) => {
+          subscriber.error(_error);
+        },
+      });
+      const dataSub = output$obj._stream.subscribe(subscriber);
+      return () => {
+        dataSub.unsubscribe();
+        ctrlSub.unsubscribe();
+      };
+    }).pipe(share()),
+    _control: output$obj._control,
+  };
 };
 
 const resolveLoopyPostOutput = ({
@@ -354,6 +372,11 @@ const _leafloopyspell = {
           let loopystopper$ = new ReplaySubject(1);
           let ctrl_in_cache = undefined;
           const mergedinput$obj = mergeDataflows(input$objArr);
+          const forever_data_in$ = new ReplaySubject(1);
+          const driveninput$objArr =
+            is_forever && input$objArr.length === 1
+              ? [{ _stream: forever_data_in$ }]
+              : input$objArr;
           const foreverCtrl$ = throttled_ctrlflow$obj._stream.pipe(
             take(1),
             switchMap((_ctrl_in) => {
@@ -364,7 +387,12 @@ const _leafloopyspell = {
               clearForeverTimeout();
 
               return mergedinput$obj._stream.pipe(
-                map(() => ctrl_in_cache),
+                map((_data_in) => {
+                  if (driveninput$objArr[0]?._stream === forever_data_in$) {
+                    forever_data_in$.next(_data_in);
+                  }
+                  return ctrl_in_cache;
+                }),
                 takeUntil(loopystopper$),
               );
             }),
@@ -391,7 +419,7 @@ const _leafloopyspell = {
 
           const output$obj = driveDataflowByCtrlflow(
             { _stream: loopyctrl$ },
-            input$objArr,
+            driveninput$objArr,
             undefined,
             { ...node_context, metastep: "executing a loopy spell with idx " + idxcache },
             {
@@ -424,7 +452,7 @@ const _leafloopyspell = {
             },
           );
 
-          return output$obj;
+          return autoDriveOutputByControl(output$obj);
 
           //const lambdaresult$objArr = [...Array(loopcount).keys()].map(_loopidx=> {
           //    const _lambdaresult$obj = reduced_lambda_obj._default([mergedinput$obj], throttled_ctrlflow$obj);
