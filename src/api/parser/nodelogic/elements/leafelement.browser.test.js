@@ -1,0 +1,179 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Subject } from "rxjs";
+import { map, withLatestFrom } from "rxjs/operators";
+
+vi.mock("../../eta.js", () => ({
+  etaReduceLambdaGraphs: vi.fn(),
+}));
+
+vi.mock("./library/index.js", () => {
+  return {
+    ElemCacheKeyLUT: {
+      LAMBDA_OBJ: "_lambda_obj",
+      REFNODE: "_refnode",
+      RTCONTEXT: "_rtcontext",
+      CTRLIN: "_ctrl_in",
+      DOMAIN: "_domain",
+      APPID: "_appid",
+    },
+    initStdElementProps: () => ({
+      elementio$: null,
+      leaflogic: (input$objArr, controlflow$obj) => ({
+        _stream: input$objArr[0]._stream,
+        _control: {
+          _stream: controlflow$obj._stream,
+        },
+      }),
+      datalogic: {
+        pre: (_data) => _data,
+        post: (_data) => _data,
+      },
+    }),
+  };
+});
+
+import { etaReduceLambdaGraphs } from "../../eta.js";
+import { _leafelement } from "./leafelement.js";
+
+const createLambdaCtrl = () => ({
+  gos: {
+    etaTree: {
+      domain: "breezyforest",
+      appid: "tests",
+      leafio: {
+        elementioLUT: {},
+      },
+      leafgraph: {
+        graph: {
+          dataflow: {
+            getNodeAttributes: () => ({
+              leafnode: { data: { leaf: { logic: { type: "leafelement" } } } },
+            }),
+          },
+        },
+      },
+    },
+  },
+});
+
+describe("leafelement runtime trigger policy", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    etaReduceLambdaGraphs.mockResolvedValue({});
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("suppresses control-only stale replay when leafelement:html is opted into policy mode", async () => {
+    const dataflowlogic = await _leafelement.dataflow(createLambdaCtrl())({
+      refnode: "element-node",
+      refnodedata: {
+        leaf: {
+          logic: {
+            type: "leafelement",
+            args: { elementname: "html" },
+          },
+        },
+      },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {
+        featureFlags: {
+          enableTriggerPolicy: true,
+          defaultTriggerMode: "legacy",
+          dataTriggeredTargets: ["leafelement:html"],
+        },
+      },
+    });
+
+    const downstream = [];
+    output$obj._control._stream
+      .pipe(
+        withLatestFrom(output$obj._stream),
+        map(([_ctrl, dataOut]) => dataOut),
+      )
+      .subscribe((value) => {
+        downstream.push(value);
+      });
+
+    const eventA = { action: "click-a", topic: "hero" };
+    const eventB = { action: "click-b", topic: "cards" };
+
+    ctrlIn$.next({ tick: "seed" });
+    vi.advanceTimersByTime(10);
+
+    dataIn$.next(eventA);
+    vi.advanceTimersByTime(10);
+
+    ctrlIn$.next({ tick: "control-only" });
+    vi.advanceTimersByTime(10);
+
+    dataIn$.next(eventB);
+    vi.advanceTimersByTime(10);
+
+    ctrlIn$.next({ tick: "control-only-2" });
+    vi.advanceTimersByTime(10);
+
+    expect(downstream).toEqual([eventA, eventB]);
+  });
+
+  it("keeps legacy replay behavior when leafelement:html is not opted into policy mode", async () => {
+    const dataflowlogic = await _leafelement.dataflow(createLambdaCtrl())({
+      refnode: "element-node",
+      refnodedata: {
+        leaf: {
+          logic: {
+            type: "leafelement",
+            args: { elementname: "html" },
+          },
+        },
+      },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {
+        featureFlags: {
+          enableTriggerPolicy: true,
+          defaultTriggerMode: "legacy",
+          dataTriggeredTargets: ["node:leafloopyspell"],
+        },
+      },
+    });
+
+    const downstream = [];
+    output$obj._control._stream
+      .pipe(
+        withLatestFrom(output$obj._stream),
+        map(([_ctrl, dataOut]) => dataOut),
+      )
+      .subscribe((value) => {
+        downstream.push(value);
+      });
+
+    const eventA = { action: "click-a", topic: "hero" };
+
+    dataIn$.next(eventA);
+    ctrlIn$.next({ tick: "tick-a" });
+    vi.advanceTimersByTime(10);
+
+    ctrlIn$.next({ tick: "tick-b" });
+    vi.advanceTimersByTime(10);
+
+    expect(downstream.length).toBeGreaterThanOrEqual(2);
+    expect(downstream.every((value) => value === eventA)).toBe(true);
+  });
+});
