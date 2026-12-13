@@ -33,6 +33,13 @@ const makeIdentityLeafLogic = () => (input$objArr, controlflow$obj) => ({
   },
 });
 
+const makeAwaitFalseLeafLogic = () => (input$objArr, controlflow$obj) => ({
+  _stream: input$objArr[0]._stream.pipe(map(() => false)),
+  _control: {
+    _stream: controlflow$obj._stream,
+  },
+});
+
 describe("leafloopyspell forever runtime", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -274,5 +281,85 @@ describe("leafloopyspell forever runtime", () => {
         (value) => value && typeof value === "object" && value._bname === undefined,
       ),
     ).toBe(true);
+  });
+
+  it("treats forever-only label as implicit await:false until timeout", async () => {
+    etaReduceLambdaGraphs.mockResolvedValue({
+      "forever:1s": {},
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-1",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new ReplaySubject(1);
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$.pipe(map((value) => value)) }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const outputs = [];
+    output$obj._stream.subscribe((value) => {
+      outputs.push(value);
+    });
+    const controlSignals = [];
+    output$obj._control._stream.subscribe((value) => {
+      controlSignals.push(value);
+    });
+
+    dataIn$.next("one");
+    ctrlIn$.next({ event: "one" });
+    vi.advanceTimersByTime(20);
+
+    dataIn$.next("two");
+    ctrlIn$.next({ event: "two" });
+    vi.advanceTimersByTime(20);
+
+    expect(outputs).toEqual(["one", "two"]);
+
+    vi.advanceTimersByTime(1200);
+
+    expect(outputs).toEqual(["one", "two"]);
+  });
+
+  it("runs await branch with _default dataplane output when await label exists", async () => {
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: makeIdentityLeafLogic(),
+      await: {
+        _default: makeAwaitFalseLeafLogic(),
+      },
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-1",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new ReplaySubject(1);
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$.pipe(map((value) => value)) }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const outputs = [];
+    output$obj._stream.subscribe((value) => {
+      outputs.push(value);
+    });
+
+    dataIn$.next("one");
+    ctrlIn$.next({ event: "arm" });
+    vi.advanceTimersByTime(10);
+
+    dataIn$.next("two");
+    vi.advanceTimersByTime(10);
+
+    expect(outputs).toEqual(["one", "two"]);
   });
 });

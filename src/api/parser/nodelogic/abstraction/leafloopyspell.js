@@ -214,7 +214,11 @@ const _leafloopyspell = {
       const ctrlflowThrottleGate = createThrottleGate();
       const loopThrottleGate = createThrottleGate();
 
-      if (reduced_lambda_obj && "_default" in reduced_lambda_obj) {
+      const hasDefaultLabel = reduced_lambda_obj && "_default" in reduced_lambda_obj;
+      const hasAwaitLabel = reduced_lambda_obj && "await" in reduced_lambda_obj;
+      const shouldUseAwaitMode = hasAwaitLabel || is_forever;
+
+      if (hasDefaultLabel && !shouldUseAwaitMode) {
         //const mainloop$ = loopcount > 0 ? interval(loopinterval).pipe(take(loopcount)) : interval(loopinterval);
         //const loopysubject$ = (new BehaviorSubject()).pipe(skip(1));
         //const loopysubject$ = (new ReplaySubject(loopcount)); // will replay latest result upon subscription;
@@ -360,10 +364,6 @@ const _leafloopyspell = {
             // Now, the onus is on the LEAF construct designers (or users) to only go after the bottles that concern
             // their use cases, via using leafgate prior to passing data into leafloopyspell.
             const _data_out = _data_in;
-            if (loop_started_at_ms === undefined) {
-              loop_started_at_ms = Date.now();
-              startForeverTimeout();
-            }
             if (is_bypass && loopydata_cache.length === 0) loopydata_cache.push(_data_in);
             return _data_out;
           };
@@ -383,8 +383,9 @@ const _leafloopyspell = {
               ctrl_in_cache = _ctrl_in;
               idxcache = 0;
               loopydata_cache = [];
-              loop_started_at_ms = undefined;
+              loop_started_at_ms = Date.now();
               clearForeverTimeout();
+              startForeverTimeout();
 
               return mergedinput$obj._stream.pipe(
                 map((_data_in) => {
@@ -496,7 +497,7 @@ const _leafloopyspell = {
 
           //return {...synced_upstream_dataflow$obj, _control: synced_upstream_controlflow$obj};
         };
-      } else if (reduced_lambda_obj && "await" in reduced_lambda_obj) {
+      } else if (shouldUseAwaitMode) {
         // condition to interpret loopyspell as a rx.js subscription awaiting until an exit condition is met
         return (input$objArr, controlflow$obj) => {
           const throttled_ctrlflow$obj = {
@@ -519,7 +520,7 @@ const _leafloopyspell = {
             ),
           };
 
-          if (!(reduced_lambda_obj.await && "_default" in reduced_lambda_obj.await)) {
+          if (hasAwaitLabel && !(reduced_lambda_obj.await && "_default" in reduced_lambda_obj.await)) {
             console.error(
               `LEAF Error: _leafloopyspell() in await mode called without a default dataflow component graph definition.`,
             );
@@ -539,6 +540,7 @@ const _leafloopyspell = {
           let forever_timeout_subs = undefined;
           let latest_data_cache = undefined;
           let is_loop_stopped = false;
+          let is_loop_terminated = false;
 
           const clearForeverTimeout = () => {
             if (forever_timeout_subs !== undefined && !forever_timeout_subs.closed) {
@@ -547,14 +549,23 @@ const _leafloopyspell = {
             forever_timeout_subs = undefined;
           };
 
+          const stopDataInputStream = () => {
+            if (data_input_subs !== undefined && !data_input_subs.closed) {
+              data_input_subs.unsubscribe();
+            }
+            data_input_subs = undefined;
+          };
+
           const stopAwaitLoop = () => {
             if (is_loop_stopped) return;
             is_loop_stopped = true;
+            is_loop_terminated = true;
             console.log("leafloopyspell exit condition met, stopping loopy spell subscription...");
             if (latest_data_cache !== undefined) {
-              relay_data_out$.next(latest_data_cache[1]);
               ctrl_in_cache = latest_data_cache[0];
             }
+            stopDataInputStream();
+            stopOutputControlDrive();
             clearForeverTimeout();
             loopystopper$.next();
           };
@@ -588,10 +599,6 @@ const _leafloopyspell = {
             // Now, the onus is on the LEAF construct designers (or users) to only go after the bottles that concern
             // their use cases, via using leafgate prior to passing data into leafloopyspell.
             const _data_out = _data_in;
-            if (loop_started_at_ms === undefined) {
-              loop_started_at_ms = Date.now();
-              startForeverTimeout();
-            }
             if (is_bypass && loopydata_cache.length === 0) loopydata_cache.push(_data_in);
             return _data_out;
           };
@@ -605,36 +612,57 @@ const _leafloopyspell = {
 
           let ctrl_in_cache = undefined;
           let op_subs = undefined;
+          let op_ctrl_drive_subs = undefined;
+          const mergedinput$obj = mergeDataflows(input$objArr);
+          let data_input_subs = undefined;
+
+          const stopOutputControlDrive = () => {
+            if (op_ctrl_drive_subs !== undefined && !op_ctrl_drive_subs.closed) {
+              op_ctrl_drive_subs.unsubscribe();
+            }
+            op_ctrl_drive_subs = undefined;
+          };
 
           // construct await function stream
           const await_data_input$ = new Subject();
           const await_ctrl_input$ = new Subject();
-          const await_output$obj = reduced_lambda_obj.await._default(
-            [{ _stream: await_data_input$ }],
-            { _stream: await_ctrl_input$ },
-          );
+          const await_output$obj = hasAwaitLabel
+            ? reduced_lambda_obj.await._default(
+                [{ _stream: await_data_input$ }],
+                { _stream: await_ctrl_input$ },
+              )
+            : {
+                _stream: await_data_input$.pipe(
+                  map(() => false),
+                  share(),
+                ),
+                _control: {
+                  _stream: await_ctrl_input$.pipe(share()),
+                },
+              };
 
           const relay_ctrl_out$ = throttled_ctrlflow$obj._stream.pipe(
-            withLatestFrom(...input$objArr.map((_$obj) => _$obj._stream)),
-            switchMap((_combined_in) => {
-              const _ctrl_in = _combined_in[0];
-              const _data_in = _combined_in[1];
+            switchMap((_ctrl_in) => {
               ctrl_in_cache = _ctrl_in;
 
+              if (is_loop_terminated) {
+                return loopyctrl$;
+              }
+
               if (op_subs !== undefined && !op_subs.closed) {
-                loopymetadata$.next(_data_in);
-                loopymetactrl$.next(_ctrl_in); // pass thru the incoming ctrl signal, also acting as the first index call
                 return loopyctrl$;
               }
 
               // initialize cache vars
               idxcache = 0;
               loopydata_cache = [];
-              loop_started_at_ms = undefined;
+              loop_started_at_ms = Date.now();
               latest_data_cache = undefined;
               is_loop_stopped = false;
-              clearForeverTimeout();
               loopystopper$.next(); // kill any previously running loopyloop op subscription
+              stopDataInputStream();
+              clearForeverTimeout();
+              startForeverTimeout();
 
               // now establish a loopyloop op subscription
               console.log("establishing a new loopyloop op subs");
@@ -644,6 +672,7 @@ const _leafloopyspell = {
                 undefined,
                 { ...node_context, metastep: "executing a loopy spell with idx " + idxcache },
                 {
+                  leaflogic: hasDefaultLabel ? reduced_lambda_obj._default : undefined,
                   datalogic: {
                     pre: preprocessfunc,
                     post: (_data) => {
@@ -664,28 +693,25 @@ const _leafloopyspell = {
                 },
               );
 
-              op_subs = output$obj._control._stream
-                .pipe(
-                  withLatestFrom(output$obj._stream),
-                  switchMap((_combined_in) => {
-                    latest_data_cache = _combined_in;
+              stopOutputControlDrive();
+              op_ctrl_drive_subs = output$obj._control._stream
+                .pipe(takeUntil(loopystopper$))
+                .subscribe({
+                  error: (_error) => {
+                    console.error("leafloopyspell in await mode had a control stream error: ", _error);
+                    stopAwaitLoop();
+                  },
+                });
 
-                    // relay signals
-                    //if (!is_last) {
-                    //    relay_data_out$.next(_combined_in[1]);
-                    //    relay_ctrl_out$.next(_combined_in[0]);
-                    //    loopyctrl$.next(ctrl_in_cache);
-                    //}
-                    // the following leaflogic evaluates subs exit condition
-                    //return executeLEAFLogic(reduced_lambda_obj.await._default, _combined_in[1]);
-                    await_data_input$.next(_combined_in[1]);
-                    await_ctrl_input$.next(_combined_in[0]);
-                    return await_output$obj._control._stream;
-                  }),
-                  withLatestFrom(await_output$obj._control._stream),
-                  withLatestFrom(await_output$obj._stream),
-                  map((_combined_await_out) => {
-                    return _combined_await_out[1]; // only return the data component
+              op_subs = output$obj._stream
+                .pipe(
+                  switchMap((_data_out) => {
+                    latest_data_cache = [ctrl_in_cache, _data_out];
+                    relay_data_out$.next(_data_out);
+
+                    await_data_input$.next(_data_out);
+                    await_ctrl_input$.next(ctrl_in_cache);
+                    return await_output$obj._stream.pipe(take(1));
                   }),
                   map((_exit_cond) => {
                     const loop_timed_out = hasForeverTimedOut(
@@ -736,8 +762,20 @@ const _leafloopyspell = {
                   },
                 });
 
-              loopymetadata$.next(_data_in);
-              loopymetactrl$.next(_ctrl_in); // pass thru the incoming ctrl signal, also acting as the first index call
+              data_input_subs = mergedinput$obj._stream
+                .pipe(takeUntil(loopystopper$))
+                .subscribe({
+                  next: (_data_in) => {
+                    if (is_loop_stopped) return;
+                    loopymetadata$.next(_data_in);
+                    loopymetactrl$.next(ctrl_in_cache);
+                  },
+                  error: (_error) => {
+                    console.error("leafloopyspell in await mode had a data input error: ", _error);
+                    stopAwaitLoop();
+                  },
+                });
+
               //return _ctrl_in;
               return loopyctrl$;
             }),
@@ -747,6 +785,8 @@ const _leafloopyspell = {
             finalize(() => {
               console.log("Finally");
               clearForeverTimeout();
+              stopDataInputStream();
+              stopOutputControlDrive();
               if (op_subs !== undefined) {
                 op_subs.unsubscribe();
                 op_subs = undefined;
@@ -756,7 +796,7 @@ const _leafloopyspell = {
             share(),
           );
 
-          return {
+          const awaitOutput$obj = {
             _stream: !(reduced_lambda_obj.final && "_default" in reduced_lambda_obj.final)
               ? relay_data_out$.pipe(
                   filter(
@@ -799,6 +839,8 @@ const _leafloopyspell = {
               ),
             },
           };
+
+          return autoDriveOutputByControl(awaitOutput$obj);
         };
       } else {
         console.error(
