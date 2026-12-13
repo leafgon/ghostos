@@ -95,6 +95,7 @@
     "build": "npm run build:web && npm run build:node && npm run build:cjs && npm run build:types && npm run build:elementio",
     "verify:package-artifacts": "node ./scripts/verify-package-artifacts.mjs",
     "validate:breezyforest-tests": "node ./scripts/validate-breezyforest-tests-spells.mjs",
+    "test:test3-loopy-ui-local": "node ./scripts/replay-test3-loopy-ui.mjs",
     "scan:secrets": "./scripts/scan-secrets.sh",
     "release:check": "npm run ci && npm run scan:secrets && npm pack --dry-run",
     "rebuild:package-artifacts": "npm run clean:lib && npm run build && npm run verify:package-artifacts",
