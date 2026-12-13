@@ -396,4 +396,114 @@ describe("leafelement runtime trigger policy", () => {
     expect(downstream.length).toBeGreaterThanOrEqual(2);
     expect(downstream.every((value) => value === eventA)).toBe(true);
   });
+
+  it("suppresses control-only stale replay when leafelement:form is opted into policy mode", async () => {
+    const dataflowlogic = await _leafelement.dataflow(createLambdaCtrl())({
+      refnode: "element-node",
+      refnodedata: {
+        leaf: {
+          logic: {
+            type: "leafelement",
+            args: { elementname: "form" },
+          },
+        },
+      },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {
+        featureFlags: {
+          enableTriggerPolicy: true,
+          defaultTriggerMode: "legacy",
+          dataTriggeredTargets: ["leafelement:form"],
+        },
+      },
+    });
+
+    const downstream = [];
+    output$obj._control._stream
+      .pipe(
+        withLatestFrom(output$obj._stream),
+        map(([_ctrl, dataOut]) => dataOut),
+      )
+      .subscribe((value) => {
+        downstream.push(value);
+      });
+
+    const eventA = { action: "form-a", topic: "hero" };
+    const eventB = { action: "form-b", topic: "cards" };
+
+    ctrlIn$.next({ tick: "seed" });
+    vi.advanceTimersByTime(10);
+
+    dataIn$.next(eventA);
+    vi.advanceTimersByTime(10);
+
+    ctrlIn$.next({ tick: "control-only" });
+    vi.advanceTimersByTime(10);
+
+    dataIn$.next(eventB);
+    vi.advanceTimersByTime(10);
+
+    ctrlIn$.next({ tick: "control-only-2" });
+    vi.advanceTimersByTime(10);
+
+    expect(downstream).toEqual([eventA, eventB]);
+  });
+
+  it("keeps legacy replay behavior when leafelement:form is not opted into policy mode", async () => {
+    const dataflowlogic = await _leafelement.dataflow(createLambdaCtrl())({
+      refnode: "element-node",
+      refnodedata: {
+        leaf: {
+          logic: {
+            type: "leafelement",
+            args: { elementname: "form" },
+          },
+        },
+      },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {
+        featureFlags: {
+          enableTriggerPolicy: true,
+          defaultTriggerMode: "legacy",
+          dataTriggeredTargets: ["node:leafloopyspell"],
+        },
+      },
+    });
+
+    const downstream = [];
+    output$obj._control._stream
+      .pipe(
+        withLatestFrom(output$obj._stream),
+        map(([_ctrl, dataOut]) => dataOut),
+      )
+      .subscribe((value) => {
+        downstream.push(value);
+      });
+
+    const eventA = { action: "form-a", topic: "hero" };
+
+    dataIn$.next(eventA);
+    ctrlIn$.next({ tick: "tick-a" });
+    vi.advanceTimersByTime(10);
+
+    ctrlIn$.next({ tick: "tick-b" });
+    vi.advanceTimersByTime(10);
+
+    expect(downstream.length).toBeGreaterThanOrEqual(2);
+    expect(downstream.every((value) => value === eventA)).toBe(true);
+  });
 });
