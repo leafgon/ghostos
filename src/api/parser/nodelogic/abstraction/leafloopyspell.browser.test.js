@@ -118,4 +118,21 @@ describe("leafloopyspell helper logic", () => {
       idxcache: 1,
     });
   });
+
+  it("keeps first bypass dataplane value when later invoke outputs differ", () => {
+    const bypass = resolveLoopyPostOutput({
+      isBypass: true,
+      hasStreamLabel: false,
+      invokeOutput: "invoke-new",
+      loopydata_cache: ["input-a"],
+      idxcache: 2,
+      loopcount: 3,
+    });
+
+    expect(bypass).toEqual({
+      outputData: "input-a",
+      loopydata_cache: ["input-a"],
+      idxcache: 2,
+    });
+  });
 });
