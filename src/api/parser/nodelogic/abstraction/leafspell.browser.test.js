@@ -1,0 +1,186 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Subject } from "rxjs";
+import { map, withLatestFrom } from "rxjs/operators";
+
+import { doBottle } from "../datautils/bottling.js";
+
+vi.mock("../../eta.js", () => ({
+  etaReduceLambdaGraphs: vi.fn(),
+}));
+
+import { etaReduceLambdaGraphs } from "../../eta.js";
+import { _leafspell } from "./leafspell.js";
+
+const createLambdaCtrl = () => {
+  const getNodeAttributes = (nodeuuid) => {
+    if (nodeuuid === "target-node") {
+      return {
+        leafnode: { data: { leaf: { logic: { type: "leafscreenio", args: {} } } } },
+      };
+    }
+
+    return {
+      leafnode: { data: { leaf: { logic: { type: "leafspell", args: {} } } } },
+    };
+  };
+
+  const etaTree = {
+    domain: "breezyforest",
+    appid: "tests",
+    leafgraph: {
+      graph: {
+        dataflow: {
+          getNodeAttributes,
+          nodes: () => ["target-node"],
+        },
+      },
+    },
+  };
+
+  return {
+    gos: {
+      etaTree: {
+        ...etaTree,
+        hostEtaTree: etaTree,
+      },
+      standardSpellbook: {},
+      curatedSpellbook: {},
+      stdlambdalut: {},
+      curatedlambdalut: {},
+    },
+    user: {
+      spellbook: {},
+      lambdalut: {},
+    },
+  };
+};
+
+const makeCastSpellEvent = (action) =>
+  doBottle("cast-spell", {
+    nodeuuid: "target-node",
+    input: { action, topic: "hero" },
+  });
+
+describe("leafspell runtime trigger policy", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    etaReduceLambdaGraphs.mockResolvedValue({});
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("emits in-order dataplane events for node:leafspell in policy mode", async () => {
+    const dataflowlogic = await _leafspell.dataflow(createLambdaCtrl())({
+      refnode: "spell-node",
+      refnodedata: {
+        leaf: {
+          logic: {
+            type: "leafspell",
+            args: { spellname: "{*}" },
+          },
+        },
+      },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {
+        featureFlags: {
+          enableTriggerPolicy: true,
+          defaultTriggerMode: "legacy",
+          dataTriggeredTargets: ["node:leafspell"],
+        },
+      },
+    });
+
+    const downstream = [];
+    output$obj._control._stream
+      .pipe(
+        withLatestFrom(output$obj._stream),
+        map(([_ctrl, dataOut]) => dataOut),
+      )
+      .subscribe((value) => {
+        downstream.push(value);
+      });
+
+    const eventA = makeCastSpellEvent("click-a");
+    const eventB = makeCastSpellEvent("click-b");
+
+    ctrlIn$.next({ tick: "seed" });
+    vi.advanceTimersByTime(10);
+
+    dataIn$.next(eventA);
+    vi.advanceTimersByTime(10);
+
+    ctrlIn$.next({ tick: "control-only" });
+    vi.advanceTimersByTime(10);
+
+    dataIn$.next(eventB);
+    vi.advanceTimersByTime(10);
+
+    ctrlIn$.next({ tick: "control-only-2" });
+    vi.advanceTimersByTime(10);
+
+    const emittedActions = downstream.map((value) => value?._content?.emittedInput?.action);
+    expect(emittedActions).toEqual(["click-a", "click-b"]);
+  });
+
+  it("keeps legacy replay behavior when node:leafspell is not opted into policy mode", async () => {
+    const dataflowlogic = await _leafspell.dataflow(createLambdaCtrl())({
+      refnode: "spell-node",
+      refnodedata: {
+        leaf: {
+          logic: {
+            type: "leafspell",
+            args: { spellname: "{*}" },
+          },
+        },
+      },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$.pipe(map((value) => value)) }], {
+      _stream: ctrlIn$,
+      _config: {
+        featureFlags: {
+          enableTriggerPolicy: true,
+          defaultTriggerMode: "legacy",
+          dataTriggeredTargets: ["node:leafloopyspell"],
+        },
+      },
+    });
+
+    const downstream = [];
+    output$obj._control._stream
+      .pipe(
+        withLatestFrom(output$obj._stream),
+        map(([_ctrl, dataOut]) => dataOut),
+      )
+      .subscribe((value) => {
+        downstream.push(value);
+      });
+
+    const eventA = makeCastSpellEvent("click-a");
+
+    dataIn$.next(eventA);
+    ctrlIn$.next({ tick: "tick-a" });
+    vi.advanceTimersByTime(10);
+
+    ctrlIn$.next({ tick: "tick-b" });
+    vi.advanceTimersByTime(10);
+
+    const emittedActions = downstream.map((value) => value?._content?.emittedInput?.action);
+    expect(emittedActions.length).toBeGreaterThanOrEqual(2);
+    expect(emittedActions.every((action) => action === "click-a")).toBe(true);
+  });
+});
