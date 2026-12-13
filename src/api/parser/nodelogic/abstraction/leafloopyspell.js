@@ -16,6 +16,7 @@ import { from, timer, BehaviorSubject, ReplaySubject, Subject, Observable } from
 import { isPositiveWholeNumberStr } from "../../predicates.js";
 import { driveDataflowByCtrlflow, executeLEAFLogic } from "../../leaf.js";
 import { doBottle } from "../datautils/bottling.js";
+import { resolveRuntimeExecutionPolicy } from "../../runtime/policyExecution.js";
 
 const raceConditionError = doBottle(
   "error",
@@ -124,6 +125,27 @@ const hasForeverTimedOut = (loopStartedAtMs, foreverLoopConfig) => {
   if (!foreverLoopConfig?.enabled) return false;
   if (loopStartedAtMs === undefined) return false;
   return Date.now() - loopStartedAtMs >= foreverLoopConfig.timeoutMs;
+};
+
+const LEAFLOOPYSPELL_RUNTIME_TARGET_KEY = "node:leafloopyspell";
+const LEAFLOOPYSPELL_POLICY_BUILD_DEFAULTS = Object.freeze({
+  featureFlags: Object.freeze({
+    defaultTriggerMode: "legacy",
+  }),
+});
+
+const resolveLeafLoopyspellRuntimeExecution = ({ controlflowObj } = {}) => {
+  return resolveRuntimeExecutionPolicy({
+    runtimeTargetKey: LEAFLOOPYSPELL_RUNTIME_TARGET_KEY,
+    runtimeConfig: controlflowObj?._config,
+    buildDefaults: LEAFLOOPYSPELL_POLICY_BUILD_DEFAULTS,
+    targetPolicy: {
+      trigger: "data",
+    },
+    legacyPolicy: {
+      trigger: "any-input",
+    },
+  });
 };
 
 const autoDriveOutputByControl = (output$obj) => {
@@ -281,6 +303,11 @@ const _leafloopyspell = {
         //const inputsubject$ = (new BehaviorSubject()).pipe(skip(1),take(loopcount));
         //const inputsubject$ = (new BehaviorSubject()).pipe(skip(1));
         return (input$objArr, controlflow$obj) => {
+          const runtimeExecution = resolveLeafLoopyspellRuntimeExecution({
+            controlflowObj: controlflow$obj,
+          });
+          const isPolicyDataTriggeredMode = runtimeExecution.mode === "policy";
+
           //const mergedinput$obj = mergeDataflows(flowinput$Arr);
           //const mergedinput$obj = combineDataflows(refnode, flowinput$Arr);
           if (["7b1f"].includes(refnode?.slice(0, 4))) console.log("start debugging");
@@ -393,7 +420,10 @@ const _leafloopyspell = {
             // Now, the onus is on the LEAF construct designers (or users) to only go after the bottles that concern
             // their use cases, via using leafgate prior to passing data into leafloopyspell.
             const _data_out = _data_in;
-            if (is_bypass && loopydata_cache.length === 0) loopydata_cache.push(_data_in);
+            if (is_bypass) {
+              if (isPolicyDataTriggeredMode) loopydata_cache = [_data_in];
+              else if (loopydata_cache.length === 0) loopydata_cache.push(_data_in);
+            }
             return _data_out;
           };
 
@@ -529,6 +559,11 @@ const _leafloopyspell = {
       } else if (shouldUseAwaitMode) {
         // condition to interpret loopyspell as a rx.js subscription awaiting until an exit condition is met
         return (input$objArr, controlflow$obj) => {
+          const runtimeExecution = resolveLeafLoopyspellRuntimeExecution({
+            controlflowObj: controlflow$obj,
+          });
+          const isPolicyDataTriggeredMode = runtimeExecution.mode === "policy";
+
           const throttled_ctrlflow$obj = {
             _stream: controlflow$obj._stream.pipe(
               map((_ctrl_data) => {
@@ -659,7 +694,10 @@ const _leafloopyspell = {
             // Now, the onus is on the LEAF construct designers (or users) to only go after the bottles that concern
             // their use cases, via using leafgate prior to passing data into leafloopyspell.
             const _data_out = _data_in;
-            if (is_bypass && loopydata_cache.length === 0) loopydata_cache.push(_data_in);
+            if (is_bypass) {
+              if (isPolicyDataTriggeredMode) loopydata_cache = [_data_in];
+              else if (loopydata_cache.length === 0) loopydata_cache.push(_data_in);
+            }
             return _data_out;
           };
 
@@ -733,6 +771,9 @@ const _leafloopyspell = {
                 const ctrlSignal = getCurrentCtrlSignal();
                 latest_data_cache = [ctrlSignal, _data_out];
                 relay_data_out$.next(_data_out);
+                if (isPolicyDataTriggeredMode) {
+                  relay_ctrl_out$.next(ctrlSignal);
+                }
 
                 await_data_input$.next(_data_out);
                 await_ctrl_input$.next(ctrlSignal);
@@ -771,7 +812,9 @@ const _leafloopyspell = {
             .subscribe({
               next: (_ctrl_in) => {
                 ctrl_in_cache = _ctrl_in;
-                relay_ctrl_out$.next(_ctrl_in);
+                if (!isPolicyDataTriggeredMode) {
+                  relay_ctrl_out$.next(_ctrl_in);
+                }
               },
               error: (_error) => {
                 console.error("leafloopyspell in await mode had a control input error: ", _error);
@@ -795,7 +838,9 @@ const _leafloopyspell = {
               const ctrlSignal = getCurrentCtrlSignal();
               loopymetadata$.next(_data_in);
               loopymetactrl$.next(ctrlSignal);
-              relay_ctrl_out$.next(ctrlSignal);
+              if (!isPolicyDataTriggeredMode) {
+                relay_ctrl_out$.next(ctrlSignal);
+              }
             },
             error: (_error) => {
               console.error("leafloopyspell in await mode had a data input error: ", _error);
