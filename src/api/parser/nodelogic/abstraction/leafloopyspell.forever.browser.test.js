@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReplaySubject, Subject } from "rxjs";
 import { map } from "rxjs/operators";
+import { doBottle } from "../datautils/bottling.js";
 
 vi.mock("../../eta.js", () => ({
   etaReduceLambdaGraphs: vi.fn(),
@@ -138,5 +139,103 @@ describe("leafloopyspell forever runtime", () => {
     vi.advanceTimersByTime(10);
 
     expect(outputs).toEqual(["one", "two", "three"]);
+  });
+
+  it("does not process control-only events after arming forever mode", async () => {
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: makeIdentityLeafLogic(),
+      "forever:1s": {},
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-1",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new ReplaySubject(1);
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$.pipe(map((value) => value)) }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const outputs = [];
+    output$obj._stream.subscribe((value) => {
+      outputs.push(value);
+    });
+    const controlSignals = [];
+    output$obj._control._stream.subscribe((value) => {
+      controlSignals.push(value);
+    });
+
+    dataIn$.next("seed");
+    ctrlIn$.next({ event: "arm" });
+    vi.advanceTimersByTime(250);
+
+    ctrlIn$.next({ event: "click-1" });
+    vi.advanceTimersByTime(250);
+
+    ctrlIn$.next({ event: "click-2" });
+    vi.advanceTimersByTime(250);
+
+    expect(outputs).toEqual(["seed"]);
+    expect(controlSignals.length).toBeGreaterThan(0);
+
+    vi.advanceTimersByTime(1200);
+    ctrlIn$.next({ event: "click-after-timeout" });
+    vi.advanceTimersByTime(10);
+
+    expect(outputs).toEqual(["seed"]);
+  });
+
+  it("keeps elementio payload in dataflow while controlflow remains trigger-only", async () => {
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: makeIdentityLeafLogic(),
+      "forever:1s": {},
+      bypass: {},
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-1",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new ReplaySubject(1);
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$.pipe(map((value) => value)) }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const outputs = [];
+    output$obj._stream.subscribe((value) => {
+      outputs.push(value);
+    });
+    const controlSignals = [];
+    output$obj._control._stream.subscribe((value) => {
+      controlSignals.push(value);
+    });
+
+    const elementioBottle = doBottle("elementio", { action: "click", topic: "hero" });
+
+    dataIn$.next(elementioBottle);
+    ctrlIn$.next({ event: "arm" });
+    vi.advanceTimersByTime(250);
+
+    ctrlIn$.next({ event: "click-1" });
+    vi.advanceTimersByTime(250);
+
+    expect(outputs.length).toBeGreaterThan(0);
+    expect(outputs.every((value) => value === elementioBottle)).toBe(true);
+    expect(controlSignals.length).toBeGreaterThan(0);
+    expect(
+      controlSignals.every(
+        (value) => value && typeof value === "object" && value._bname === undefined,
+      ),
+    ).toBe(true);
   });
 });

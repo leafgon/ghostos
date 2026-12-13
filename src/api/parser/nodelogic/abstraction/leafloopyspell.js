@@ -360,6 +360,9 @@ const _leafloopyspell = {
               ctrl_in_cache = _ctrl_in;
               idxcache = 0;
               loopydata_cache = [];
+              loop_started_at_ms = undefined;
+              clearForeverTimeout();
+
               return mergedinput$obj._stream.pipe(
                 map(() => ctrl_in_cache),
                 takeUntil(loopystopper$),
