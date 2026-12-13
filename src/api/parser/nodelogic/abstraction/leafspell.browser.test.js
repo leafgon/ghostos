@@ -132,6 +132,64 @@ describe("leafspell runtime trigger policy", () => {
     expect(emittedActions).toEqual(["click-a", "click-b"]);
   });
 
+  it("keeps dataplane emissions when data arrives before its paired control tick in policy mode", async () => {
+    const dataflowlogic = await _leafspell.dataflow(createLambdaCtrl())({
+      refnode: "spell-node",
+      refnodedata: {
+        leaf: {
+          logic: {
+            type: "leafspell",
+            args: { spellname: "{*}" },
+          },
+        },
+      },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {
+        featureFlags: {
+          enableTriggerPolicy: true,
+          defaultTriggerMode: "legacy",
+          dataTriggeredTargets: ["node:leafspell"],
+        },
+      },
+    });
+
+    const downstream = [];
+    output$obj._control._stream
+      .pipe(
+        withLatestFrom(output$obj._stream),
+        map(([_ctrl, dataOut]) => dataOut),
+      )
+      .subscribe((value) => {
+        downstream.push(value);
+      });
+
+    const eventA = makeCastSpellEvent("click-a");
+    const eventB = makeCastSpellEvent("click-b");
+    const eventC = makeCastSpellEvent("click-c");
+
+    dataIn$.next(eventA);
+    ctrlIn$.next({ tick: "tick-a" });
+    vi.advanceTimersByTime(10);
+
+    dataIn$.next(eventB);
+    ctrlIn$.next({ tick: "tick-b" });
+    vi.advanceTimersByTime(10);
+
+    dataIn$.next(eventC);
+    ctrlIn$.next({ tick: "tick-c" });
+    vi.advanceTimersByTime(10);
+
+    const emittedActions = downstream.map((value) => value?._content?.emittedInput?.action);
+    expect(emittedActions).toEqual(["click-a", "click-b", "click-c"]);
+  });
+
   it("keeps legacy replay behavior when node:leafspell is not opted into policy mode", async () => {
     const dataflowlogic = await _leafspell.dataflow(createLambdaCtrl())({
       refnode: "spell-node",
