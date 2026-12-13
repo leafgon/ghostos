@@ -20,6 +20,8 @@ Use this page as a quick entry point to the most important docs.
 - Current architecture overview: [Architecture](https://github.com/leafgon/ghostos/blob/main/docs/architecture.md)
 - Cortex element behavior and runtime notes: [Cortex Element Node Notes](https://github.com/leafgon/ghostos/blob/main/docs/cortex-element-node.md)
 - Rearchitecture investigation note: [GhostOS Rearchitecturing Note](https://github.com/leafgon/ghostos/blob/main/docs/ghostos-rearchitecturing-note.md)
+- Runtime migration ADR (data-triggered rollout): [Runtime Migration ADR (2026-12-13)](https://github.com/leafgon/ghostos/blob/main/docs/runtime-migration/ghostos-runtime-data-triggered-migration-2026-12-13.md)
+- Gate review templates (matrix/checklists): [Runtime Migration Gate Templates](https://github.com/leafgon/ghostos/blob/main/docs/runtime-migration/gate-review-templates.md)
 
 ## Release docs
 

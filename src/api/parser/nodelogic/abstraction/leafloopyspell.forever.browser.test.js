@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReplaySubject, Subject } from "rxjs";
-import { map } from "rxjs/operators";
+import { map, withLatestFrom } from "rxjs/operators";
 import { doBottle } from "../datautils/bottling.js";
 
 vi.mock("../../eta.js", () => ({
@@ -281,6 +281,55 @@ describe("leafloopyspell forever runtime", () => {
         (value) => value && typeof value === "object" && value._bname === undefined,
       ),
     ).toBe(true);
+  });
+
+  it("replays cached bypass dataplane output on downstream control-driven ticks (baseline)", async () => {
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: makeIdentityLeafLogic(),
+      "forever:1s": {},
+      bypass: {},
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-1",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const downstream = [];
+    output$obj._control._stream
+      .pipe(
+        withLatestFrom(output$obj._stream),
+        map(([_ctrl, dataOut]) => dataOut),
+      )
+      .subscribe((value) => {
+        downstream.push(value);
+      });
+
+    const eventA = doBottle("elementio", { action: "click-a", topic: "hero" });
+    const eventB = doBottle("elementio", { action: "click-b", topic: "cards" });
+    const eventC = doBottle("elementio", { action: "click-c", topic: "footer" });
+
+    dataIn$.next(eventA);
+    ctrlIn$.next({ event: "tick-a" });
+    vi.advanceTimersByTime(10);
+    dataIn$.next(eventB);
+    ctrlIn$.next({ event: "tick-b" });
+    vi.advanceTimersByTime(10);
+    dataIn$.next(eventC);
+    ctrlIn$.next({ event: "tick-c" });
+    vi.advanceTimersByTime(10);
+
+    expect(downstream.length).toBeGreaterThanOrEqual(3);
+    expect(downstream.every((value) => value === eventA)).toBe(true);
   });
 
   it("treats forever-only label as implicit await:false until timeout", async () => {
