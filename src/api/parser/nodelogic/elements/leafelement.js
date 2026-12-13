@@ -17,15 +17,25 @@ const LEAFELEMENT_POLICY_BUILD_DEFAULTS = Object.freeze({
     defaultTriggerMode: "legacy",
   }),
 });
-const LEAFELEMENT_POLICY_ADAPTERS = Object.freeze(new Set(["html", "editor", "prompt", "form"]));
+const LEAFELEMENT_POLICY_TARGET_KEYS = Object.freeze(
+  new Map([
+    ["html", "leafelement:html"],
+    ["editor", "leafelement:editor"],
+    ["prompt", "leafelement:prompt"],
+    ["form", "leafelement:form"],
+    ["media", "leafelement:media"],
+    ["mediaplayer", "leafelement:media"],
+  ]),
+);
 
 const resolveLeafElementRuntimeExecution = ({ elementname, controlflowObj } = {}) => {
-  if (!LEAFELEMENT_POLICY_ADAPTERS.has(elementname)) {
+  const runtimeTargetKey = LEAFELEMENT_POLICY_TARGET_KEYS.get(elementname);
+  if (!runtimeTargetKey) {
     return Object.freeze({ mode: "legacy" });
   }
 
   return resolveRuntimeExecutionPolicy({
-    runtimeTargetKey: `leafelement:${elementname}`,
+    runtimeTargetKey,
     runtimeConfig: controlflowObj?._config,
     buildDefaults: LEAFELEMENT_POLICY_BUILD_DEFAULTS,
     targetPolicy: {
