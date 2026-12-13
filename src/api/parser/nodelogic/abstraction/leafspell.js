@@ -1,7 +1,15 @@
 import { etaReduceLambdaGraphs } from "../../eta.js";
 //import { TIMEOUTBEHAVIOR_BESTEFFORT, combineDataflows, exitDataBus, mergeDataflows, chronosDataflow, CHRONOSTYPE_SYNC } from '../../../utils/leafdataflow';
-import { map, share, switchMap, withLatestFrom, finalize } from "rxjs/operators";
-import { Subject, merge, zip } from "rxjs";
+import {
+  map,
+  share,
+  switchMap,
+  withLatestFrom,
+  finalize,
+  observeOn,
+  startWith,
+} from "rxjs/operators";
+import { Subject, merge, zip, of, asyncScheduler } from "rxjs";
 import { driveDataflowByCtrlflow, timeoutPromise } from "../../leaf.js";
 import { isBottle } from "../../predicates.js";
 import { doBottle } from "../datautils/bottling.js";
@@ -76,9 +84,26 @@ const createDataTriggeredControlStream = ({ inputObjs = [], controlflowObj } = {
   if (inputStreams.length === 0) return controlflowObj?._stream;
 
   const inflowData$ = inputStreams.length > 1 ? zip(...inputStreams) : inputStreams[0];
+  const seededControl$ = controlflowObj?._stream
+    ? controlflowObj._stream.pipe(
+        startWith({
+          _label: {
+            source: "leafspell.data-trigger.seed",
+          },
+        }),
+      )
+    : of({
+        _label: {
+          source: "leafspell.data-trigger.seed",
+        },
+      });
+
   return inflowData$.pipe(
-    withLatestFrom(controlflowObj._stream),
-    map(([_dataIn, ctrlIn]) => ctrlIn),
+    withLatestFrom(seededControl$),
+    map(([_dataIn, ctrlIn]) =>
+      ctrlIn !== null && typeof ctrlIn === "object" ? { ...ctrlIn } : ctrlIn,
+    ),
+    observeOn(asyncScheduler),
     share(),
   );
 };
