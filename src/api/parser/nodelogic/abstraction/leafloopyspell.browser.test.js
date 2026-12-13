@@ -39,6 +39,10 @@ describe("leafloopyspell helper logic", () => {
       enabled: true,
       timeoutMs: 60 * 1000,
     });
+    expect(parseAwaitLoopTimeoutConfig({ "await:2h": {} })).toEqual({
+      enabled: true,
+      timeoutMs: 2 * 60 * 60 * 1000,
+    });
     expect(parseAwaitLoopTimeoutConfig({ "forever:2h": {} })).toEqual({
       enabled: true,
       timeoutMs: 2 * 60 * 60 * 1000,

@@ -326,6 +326,45 @@ describe("leafloopyspell forever runtime", () => {
     expect(outputs).toEqual(["one", "two"]);
   });
 
+  it("runs forever mode from data events without requiring control events", async () => {
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: makeIdentityLeafLogic(),
+      "forever:1s": {},
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-1",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$.pipe(map((value) => value)) }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const outputs = [];
+    output$obj._stream.subscribe((value) => {
+      outputs.push(value);
+    });
+
+    dataIn$.next("one");
+    vi.advanceTimersByTime(10);
+    dataIn$.next("two");
+    vi.advanceTimersByTime(10);
+
+    expect(outputs).toEqual(["one", "two"]);
+
+    vi.advanceTimersByTime(1200);
+    dataIn$.next("three");
+    vi.advanceTimersByTime(10);
+
+    expect(outputs).toEqual(["one", "two"]);
+  });
+
   it("runs await branch with _default dataplane output when await label exists", async () => {
     etaReduceLambdaGraphs.mockResolvedValue({
       _default: makeIdentityLeafLogic(),
@@ -358,6 +397,47 @@ describe("leafloopyspell forever runtime", () => {
     vi.advanceTimersByTime(10);
 
     dataIn$.next("two");
+    vi.advanceTimersByTime(10);
+
+    expect(outputs).toEqual(["one", "two"]);
+  });
+
+  it("runs await mode from data events without requiring control events", async () => {
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: makeIdentityLeafLogic(),
+      "await:1s": {
+        _default: makeAwaitFalseLeafLogic(),
+      },
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-1",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$.pipe(map((value) => value)) }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const outputs = [];
+    output$obj._stream.subscribe((value) => {
+      outputs.push(value);
+    });
+
+    dataIn$.next("one");
+    vi.advanceTimersByTime(10);
+    dataIn$.next("two");
+    vi.advanceTimersByTime(10);
+
+    expect(outputs).toEqual(["one", "two"]);
+
+    vi.advanceTimersByTime(1200);
+    dataIn$.next("three");
     vi.advanceTimersByTime(10);
 
     expect(outputs).toEqual(["one", "two"]);
