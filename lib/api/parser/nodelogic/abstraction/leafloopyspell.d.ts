@@ -2,14 +2,8 @@ export namespace _leafloopyspell {
     function dataflow(lambdactrl: any): ({ refnode, refnodedata, nodelambda, contextuallambda }?: {}) => Promise<(input$Arr: any, controlflow$obj: any) => any>;
     function lambda(lambdactrl: any): ({ refnode, refnodedata, nodelambda, contextuallambda }?: {}) => Promise<{}>;
 }
-export function parseForeverLoopConfig(dict: any): {
-    enabled: boolean;
-    timeoutMs: number;
-};
-export function parseAwaitLoopTimeoutConfig(dict: any): {
-    enabled: boolean;
-    timeoutMs: number;
-};
+export function parseForeverLoopConfig(dict: any): any;
+export function parseAwaitLoopTimeoutConfig(dict: any): any;
 export function hasForeverTimedOut(loopStartedAtMs: any, foreverLoopConfig: any): boolean;
 export function resolveLoopyPostOutput({ isBypass, hasStreamLabel, invokeOutput, loopydata_cache, idxcache, loopcount, }: {
     isBypass: any;

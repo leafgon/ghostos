@@ -34,10 +34,23 @@ export function analyzeLEAFGraph(leafgraph: any): {
         lut: {};
     };
 };
-export function executeLEAFLogic(leaflogic: any, data_input: any, runtimeconfig?: {}, refnode?: undefined, ctrl_input?: undefined): Promise<any>;
+export function executeLEAFLogic(leaflogic: any, data_input: any, runtimeconfig?: {}, refnode?: undefined, ctrl_input?: undefined): Promise<undefined>;
 export function subscribeToLEAFLogic(leaflogic: any, input: any, runtimeconfig: any, stopper$: any): Promise<void>;
 export function executeLEAFLogicInSync(leaflogic: any, input$: any, output$inst: any, ctrlinput$: any, runtimeconfig: any, flowname?: undefined): any;
 export function driveDataflowByCtrlflow(inflow_ctrl$obj: any, data_inflow$objArr: any, meta_ctrl_in$: any, context?: {}, transformation?: {
+    leaflogic: undefined;
+    datalogic: {
+        pre: undefined;
+        post: undefined;
+    };
+}): {
+    _stream: import("rxjs").Observable<any>;
+    _control: {
+        _stream: any;
+        _config: any;
+    };
+};
+export function driveNodeExecution(inflow_ctrl$obj: any, data_inflow$objArr: any, meta_ctrl_in$: any, context?: {}, transformation?: {
     leaflogic: undefined;
     datalogic: {
         pre: undefined;

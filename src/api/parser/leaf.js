@@ -6,7 +6,7 @@
  * 16 Dec 2021
  *
  */
-import { map, share, takeUntil, switchMap, withLatestFrom, filter } from "rxjs/operators";
+import { map, share, takeUntil, switchMap, withLatestFrom, filter, take } from "rxjs/operators";
 import { merge, BehaviorSubject, Subject, zip, combineLatest } from "rxjs";
 import { LEAFIOmetamodel } from "../metamodel.js";
 //import { processLEAFNodeLogic } from './breezyforest';
@@ -936,22 +936,8 @@ const driveDataflowByCtrlflow = (
       //return new BehaviorSubject(_combined_in);
       //await endof_leaflogic_probe;
       //return _new_ctrl_data;
-      return leaflogic_out$obj._control._stream;
+      return zip(leaflogic_out$obj._control._stream, leaflogic_out$obj._stream).pipe(take(1));
     }),
-    //switchMap(_ctrl_relay$ => {
-    //    return _ctrl_relay$;
-    //}),
-    //map(_ctrl_in => {
-    //    if (context.refnode === "a9a46a08-110a-4c44-ac83-3caaf40623c5")
-    //        console.log("_ctrl_in to be registered in leaflogic output", context.refnode, _ctrl_in);
-    //    return _ctrl_in;
-    //}),
-    withLatestFrom(leaflogic_out$obj._control._stream),
-    withLatestFrom(leaflogic_out$obj._stream),
-    map((_combined_in) => {
-      return [_combined_in[0][1], _combined_in[1]];
-    }),
-    //withLatestFrom(leaflogic_out$obj._stream),
     map((_combined_in) => {
       if (context.refnode === "a9a46a08-110a-4c44-ac83-3caaf40623c5")
         runtimeLogger.debug(
@@ -1039,6 +1025,8 @@ const driveDataflowByCtrlflow = (
   };
 };
 
+const driveNodeExecution = driveDataflowByCtrlflow;
+
 const parseAddressableGraph = async (addrstr, _etaTree, _refnode) => {
   const lambdactrl = {
     gos: {
@@ -1087,6 +1075,7 @@ export {
   subscribeToLEAFLogic,
   executeLEAFLogicInSync,
   driveDataflowByCtrlflow,
+  driveNodeExecution,
   leafTraceFlow,
   parseAddressableGraph,
   timeoutPromise,

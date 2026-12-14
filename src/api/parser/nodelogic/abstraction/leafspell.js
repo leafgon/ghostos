@@ -572,11 +572,10 @@ const _leafspell = {
             },
           );
 
-          return output$obj._control._stream.pipe(
-            withLatestFrom(output$obj._stream),
-            map((_combined_in) => {
-              _combined_in[0].sid?.pop();
-              return _combined_in;
+          return zip(output$obj._control._stream, output$obj._stream).pipe(
+            map(([_ctrl_out, _data_out]) => {
+              _ctrl_out?.sid?.pop();
+              return [_ctrl_out, _data_out];
             }),
             finalize(() => {
               console.log("spell stream _executeSpell: finalizing stream 4 spell, ", spellname);
@@ -656,8 +655,10 @@ const _leafspell = {
                     spell_output_relay$.next(_combined_in);
                   });
               } else {
-                relay_data$.next(_combined_in[1]);
-                relay_ctrl$.next(_combined_in[0]);
+                setTimeout(() => {
+                  relay_data$.next(_combined_in[1]);
+                  relay_ctrl$.next(_combined_in[0]);
+                }, 1);
               }
               //const spell_output = await spellop;
               //return _combined_in;
