@@ -7,7 +7,7 @@
  *
  */
 import { map, share, takeUntil, switchMap, withLatestFrom, filter } from "rxjs/operators";
-import { merge, BehaviorSubject, Subject, zip } from "rxjs";
+import { merge, BehaviorSubject, Subject, zip, combineLatest } from "rxjs";
 import { LEAFIOmetamodel } from "../metamodel.js";
 //import { processLEAFNodeLogic } from './breezyforest';
 import Graph from "graphology";
@@ -617,8 +617,7 @@ const executeLEAFLogic = async (
   //let output = undefined;
   if (output$obj) {
     const dataret_prom = firstValueFrom(
-      output$obj._control._stream.pipe(
-        withLatestFrom(output$obj._stream),
+      combineLatest([output$obj._control._stream, output$obj._stream]).pipe(
         map((_combined_in) => {
           return _combined_in[1]; // return data
         }),
