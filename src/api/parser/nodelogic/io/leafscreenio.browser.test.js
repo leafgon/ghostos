@@ -102,6 +102,47 @@ describe("leafscreenio runtime trigger policy", () => {
     ]);
   });
 
+  it("defaults node:leafscreenio to policy mode and emits the first dataplane event", async () => {
+    const doWrite = vi.fn();
+    const dataflowlogic = await _leafscreenio.dataflow(createLambdaCtrl(doWrite))({
+      refnode: "screen-node",
+      refnodedata: { leaf: { logic: { type: "leafscreenio", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$.pipe(map((value) => value)) }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    output$obj._control._stream.subscribe(() => {});
+    output$obj._stream.subscribe(() => {});
+
+    const eventA = doBottle("screenio", { action: "click-a", topic: "hero" });
+    const eventB = doBottle("screenio", { action: "click-b", topic: "cards" });
+
+    dataIn$.next(eventA);
+    vi.advanceTimersByTime(10);
+
+    ctrlIn$.next({ tick: "late-control" });
+    vi.advanceTimersByTime(10);
+
+    dataIn$.next(eventB);
+    vi.advanceTimersByTime(10);
+
+    ctrlIn$.next({ tick: "control-only" });
+    vi.advanceTimersByTime(10);
+
+    expect(doWrite).toHaveBeenCalledTimes(2);
+    expect(doWrite.mock.calls.map((call) => call[0].data)).toEqual([
+      [{ action: "click-a", topic: "hero" }],
+      [{ action: "click-b", topic: "cards" }],
+    ]);
+  });
+
   it("keeps legacy replay behavior when node:leafscreenio is not opted into policy mode", async () => {
     const doWrite = vi.fn();
     const dataflowlogic = await _leafscreenio.dataflow(createLambdaCtrl(doWrite))({
