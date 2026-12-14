@@ -79,6 +79,65 @@ const buildBlobListGraph = () => ({
   ],
 });
 
+const buildHtmlMainGraph = () => ({
+  nodes: [
+    {
+      uuid: "node-in",
+      out_edges: [
+        {
+          uuid: "edge-in-html",
+          source: { uuid: "node-in" },
+          target: { uuid: "node-html" },
+          data: toBase64Str({
+            leaf: { api: "breezyforest", logic: { type: "leafdataedge" } },
+          }),
+        },
+      ],
+      data: toBase64Str({
+        leaf: {
+          logic: { type: "leafinflowport", args: {} },
+          api: "breezyforest",
+          appdata: { position: { x: 0, y: 0 } },
+        },
+      }),
+    },
+    {
+      uuid: "node-html",
+      out_edges: [
+        {
+          uuid: "edge-html-out",
+          source: { uuid: "node-html" },
+          target: { uuid: "node-out" },
+          data: toBase64Str({
+            leaf: { api: "breezyforest", logic: { type: "leafdataedge" } },
+          }),
+        },
+      ],
+      data: toBase64Str({
+        leaf: {
+          logic: {
+            type: "leafelement",
+            args: { elementname: "html" },
+          },
+          api: "breezyforest",
+          appdata: { position: { x: 50, y: 0 } },
+        },
+      }),
+    },
+    {
+      uuid: "node-out",
+      out_edges: [],
+      data: toBase64Str({
+        leaf: {
+          logic: { type: "leafoutflowport", args: {} },
+          api: "breezyforest",
+          appdata: { position: { x: 100, y: 0 } },
+        },
+      }),
+    },
+  ],
+});
+
 describe("LEAF graph runtime wrappers", () => {
   it("reduces LEAF graph JSON to an executable LEAF logic function", async () => {
     const graph = await loadTestbedGraph();
@@ -160,6 +219,41 @@ describe("LEAF graph runtime wrappers", () => {
     expect(output).toMatchObject({
       schemaVersion: "ghostos.blob_data_file_page.v1",
       items: [{ objectId: "logo", blobElementId: "node-blob" }],
+    });
+  }, 15000);
+
+  it("executes first input call for main-graph leafelement:html in policy mode", async () => {
+    const output = await executeLEAFGraph(
+      buildHtmlMainGraph(),
+      { action: "first", topic: "hero" },
+      {
+        domain: "breezyforest",
+        appid: "main-graph-probe",
+        leafio: {
+          getCurLEAFIOState: () => ({}),
+          getMasterSubsDir: () => ({}),
+          setNewLEAFIOState: () => true,
+          setLEAFIOCallback: () => {},
+          elementioLUT: {},
+        },
+        runtimeconfig: {
+          featureFlags: {
+            enableTriggerPolicy: true,
+            defaultTriggerMode: "legacy",
+            dataTriggeredTargets: ["leafelement:html"],
+          },
+        },
+      },
+    );
+
+    expect(output).toMatchObject({
+      _bname: "screenio",
+      _content: {
+        element: {
+          nodeuuid: "node-html",
+          type: "html",
+        },
+      },
     });
   }, 15000);
 });

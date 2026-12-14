@@ -1,6 +1,6 @@
 import { etaReduceLambdaGraphs } from "../../eta.js";
-import { concatMap, map, startWith, withLatestFrom, share } from "rxjs/operators";
-import { of, combineLatest, zip } from "rxjs";
+import { concatMap, map, startWith, withLatestFrom, share, observeOn } from "rxjs/operators";
+import { of, combineLatest, zip, asyncScheduler } from "rxjs";
 import { executeLEAFLogicInSync, driveDataflowByCtrlflow } from "../../leaf.js";
 import axios from "axios";
 
@@ -54,9 +54,26 @@ const createDataTriggeredControlStream = ({ inputObjs = [], controlflowObj } = {
   if (inputStreams.length === 0) return controlflowObj?._stream;
 
   const inflowData$ = inputStreams.length > 1 ? zip(...inputStreams) : inputStreams[0];
+  const seededControl$ = controlflowObj?._stream
+    ? controlflowObj._stream.pipe(
+        startWith({
+          _label: {
+            source: "leafelement.data-trigger.seed",
+          },
+        }),
+      )
+    : of({
+        _label: {
+          source: "leafelement.data-trigger.seed",
+        },
+      });
+
   return inflowData$.pipe(
-    withLatestFrom(controlflowObj._stream),
-    map(([_dataIn, ctrlIn]) => ctrlIn),
+    withLatestFrom(seededControl$),
+    map(([_dataIn, ctrlIn]) =>
+      ctrlIn !== null && typeof ctrlIn === "object" ? { ...ctrlIn } : ctrlIn,
+    ),
+    observeOn(asyncScheduler),
     share(),
   );
 };
