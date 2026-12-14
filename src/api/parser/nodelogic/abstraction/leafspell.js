@@ -742,7 +742,20 @@ const _leafspell = {
                 ) // sanity check
                 {
                   const runtime_spellname = refnodedata.leaf.logic.args.spellname;
-                  spellprom = lambdactrl.gos.etaTree.lookupLEAFNodeMethods(spell_nodeuuid);
+                  const resolveRuntimeSpellDefinition = async () => {
+                    const resolvedSpell =
+                      await lambdactrl.gos.etaTree.lookupLEAFNodeMethods(spell_nodeuuid);
+                    if (resolvedSpell !== undefined) return resolvedSpell;
+
+                    const retriedSpell =
+                      await lambdactrl.gos.etaTree.lookupLEAFNodeMethods(spell_nodeuuid);
+                    if (retriedSpell !== undefined) {
+                      spellprom = Promise.resolve(retriedSpell);
+                    }
+                    return retriedSpell;
+                  };
+
+                  spellprom = resolveRuntimeSpellDefinition();
                   console.log("spell stream: subscribing runtime spell, ", runtime_spellname);
 
                   _executeSpell(spellprom, relay_ctrl$, relay_data$)
