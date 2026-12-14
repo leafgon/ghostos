@@ -1,15 +1,15 @@
 import { etaReduceLambdaGraphs } from "../../eta.js";
-import { withLatestFrom, switchMap, share, map } from "rxjs/operators";
+import { withLatestFrom, switchMap, share, map, startWith, observeOn } from "rxjs/operators";
 import { driveDataflowByCtrlflow } from "../../leaf.js";
 import { doBottle, doUnbottle } from "../datautils/bottling.js";
-import { Subject, of, zip } from "rxjs";
+import { Subject, of, zip, asyncScheduler } from "rxjs";
 import { mergeDataflows } from "../../../utils/leafdataflow.js";
 import { resolveRuntimeExecutionPolicy } from "../../runtime/policyExecution.js";
 
 const LEAFSCREENIO_RUNTIME_TARGET_KEY = "node:leafscreenio";
 const LEAFSCREENIO_POLICY_BUILD_DEFAULTS = Object.freeze({
   featureFlags: Object.freeze({
-    defaultTriggerMode: "legacy",
+    defaultTriggerMode: "policy",
   }),
 });
 
@@ -34,9 +34,26 @@ const createDataTriggeredControlStream = ({ inputObjs = [], controlflowObj } = {
   if (inputStreams.length === 0) return controlflowObj?._stream;
 
   const inflowData$ = inputStreams.length > 1 ? zip(...inputStreams) : inputStreams[0];
+  const seededControl$ = controlflowObj?._stream
+    ? controlflowObj._stream.pipe(
+        startWith({
+          _label: {
+            source: "leafscreenio.data-trigger.seed",
+          },
+        }),
+      )
+    : of({
+        _label: {
+          source: "leafscreenio.data-trigger.seed",
+        },
+      });
+
   return inflowData$.pipe(
-    withLatestFrom(controlflowObj._stream),
-    map(([_dataIn, ctrlIn]) => ctrlIn),
+    withLatestFrom(seededControl$),
+    map(([_dataIn, ctrlIn]) =>
+      ctrlIn !== null && typeof ctrlIn === "object" ? { ...ctrlIn } : ctrlIn,
+    ),
+    observeOn(asyncScheduler),
     share(),
   );
 };

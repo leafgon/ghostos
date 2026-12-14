@@ -59,7 +59,7 @@ const GENERIC_SPELLNAME = "{*}";
 const LEAFSPELL_RUNTIME_TARGET_KEY = "node:leafspell";
 const LEAFSPELL_POLICY_BUILD_DEFAULTS = Object.freeze({
   featureFlags: Object.freeze({
-    defaultTriggerMode: "legacy",
+    defaultTriggerMode: "policy",
   }),
 });
 

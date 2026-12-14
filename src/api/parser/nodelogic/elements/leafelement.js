@@ -14,7 +14,7 @@ import { resolveRuntimeExecutionPolicy } from "../../runtime/policyExecution.js"
 
 const LEAFELEMENT_POLICY_BUILD_DEFAULTS = Object.freeze({
   featureFlags: Object.freeze({
-    defaultTriggerMode: "legacy",
+    defaultTriggerMode: "policy",
   }),
 });
 const LEAFELEMENT_POLICY_TARGET_KEYS = Object.freeze(
