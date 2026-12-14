@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Buffer } from "buffer";
+import { Subject } from "rxjs";
 
 import { executeLEAFGraph, reducedLEAFGraph } from "../../index.core.js";
 import { executeLEAFLogic } from "./leaf.js";
@@ -256,4 +257,51 @@ describe("LEAF graph runtime wrappers", () => {
       },
     });
   }, 15000);
+
+  it("returns first and second inputs in order when control emits before data", async () => {
+    const output$ = new Subject();
+    const control$ = new Subject();
+    let latestInput;
+
+    const raceProbeLeaflogic = ([inputObj], controlObj) => {
+      inputObj._stream.subscribe((value) => {
+        latestInput = value;
+      });
+
+      controlObj._stream.subscribe(() => {
+        control$.next({ phase: "before-data" });
+        setTimeout(() => {
+          output$.next({ echoed: latestInput });
+        }, 0);
+      });
+
+      return {
+        _stream: output$,
+        _control: {
+          _stream: control$,
+          _config: {},
+        },
+      };
+    };
+
+    const withTimeout = (promise, label) =>
+      Promise.race([
+        promise,
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error(`${label}: timed out waiting for output`)), 1500),
+        ),
+      ]);
+
+    const first = await withTimeout(
+      executeLEAFLogic(raceProbeLeaflogic, { hello: "first" }),
+      "first",
+    );
+    const second = await withTimeout(
+      executeLEAFLogic(raceProbeLeaflogic, { hello: "second" }),
+      "second",
+    );
+
+    expect(first).toEqual({ echoed: { hello: "first" } });
+    expect(second).toEqual({ echoed: { hello: "second" } });
+  }, 5000);
 });
