@@ -241,6 +241,65 @@ describe("leafspell runtime trigger policy", () => {
     expect(emittedActions).toEqual(["click-a", "click-b"]);
   });
 
+  it("retries unresolved spell definitions and still emits on the first dataplane event", async () => {
+    const passThroughSpell = {
+      _default: ([inputObj], controlflowObj) => ({
+        _stream: inputObj._stream,
+        _control: controlflowObj,
+      }),
+    };
+
+    const lambdactrl = createLambdaCtrl();
+    lambdactrl.user.spellbook = {
+      "retry-spell": "target-node",
+    };
+
+    let lookupAttemptCount = 0;
+    lambdactrl.gos.etaTree.etaReduceLEAFNode = vi.fn(async () => {
+      lookupAttemptCount += 1;
+      return lookupAttemptCount === 1 ? undefined : passThroughSpell;
+    });
+
+    const dataflowlogic = await _leafspell.dataflow(lambdactrl)({
+      refnode: "spell-node",
+      refnodedata: {
+        leaf: {
+          logic: {
+            type: "leafspell",
+            args: { spellname: "retry-spell" },
+          },
+        },
+      },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const downstream = [];
+    output$obj._control._stream
+      .pipe(
+        withLatestFrom(output$obj._stream),
+        map(([_ctrl, dataOut]) => dataOut),
+      )
+      .subscribe((value) => {
+        downstream.push(value);
+      });
+
+    const firstInput = { action: "click-a", topic: "hero" };
+
+    dataIn$.next(firstInput);
+    await vi.runAllTimersAsync();
+
+    expect(downstream).toEqual([firstInput]);
+    expect(lambdactrl.gos.etaTree.etaReduceLEAFNode).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps legacy replay behavior when node:leafspell is not opted into policy mode", async () => {
     const dataflowlogic = await _leafspell.dataflow(createLambdaCtrl())({
       refnode: "spell-node",
