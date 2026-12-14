@@ -96,6 +96,7 @@
     "verify:package-artifacts": "node ./scripts/verify-package-artifacts.mjs",
     "validate:breezyforest-tests": "node ./scripts/validate-breezyforest-tests-spells.mjs",
     "test:test3-loopy-ui-local": "node ./scripts/replay-test3-loopy-ui.mjs",
+    "test:sync-complex": "npx vitest run src/api/parser/drive-dataflow.browser.test.js src/api/parser/runtime/multiInputWorkflow.browser.test.js src/api/parser/runtime/graphBoundaryDeckWorkflow.browser.test.js src/api/parser/nodelogic/dataflow/leafmixgateflow.browser.test.js src/api/parser/nodelogic/dataflow/leafchronosflow.browser.test.js src/api/parser/runtime/policyExecution.browser.test.js",
     "scan:secrets": "./scripts/scan-secrets.sh",
     "release:check": "npm run ci && npm run scan:secrets && npm pack --dry-run",
     "rebuild:package-artifacts": "npm run clean:lib && npm run build && npm run verify:package-artifacts",
