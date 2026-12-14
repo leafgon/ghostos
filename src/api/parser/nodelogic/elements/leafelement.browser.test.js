@@ -126,6 +126,62 @@ describe("leafelement runtime trigger policy", () => {
     expect(downstream).toEqual([eventA, eventB]);
   });
 
+  it("emits first dataplane event for leafelement:html policy mode without requiring a prior control tick", async () => {
+    const dataflowlogic = await _leafelement.dataflow(createLambdaCtrl())({
+      refnode: "element-node",
+      refnodedata: {
+        leaf: {
+          logic: {
+            type: "leafelement",
+            args: { elementname: "html" },
+          },
+        },
+      },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {
+        featureFlags: {
+          enableTriggerPolicy: true,
+          defaultTriggerMode: "legacy",
+          dataTriggeredTargets: ["leafelement:html"],
+        },
+      },
+    });
+
+    const downstream = [];
+    output$obj._control._stream
+      .pipe(
+        withLatestFrom(output$obj._stream),
+        map(([_ctrl, dataOut]) => dataOut),
+      )
+      .subscribe((value) => {
+        downstream.push(value);
+      });
+
+    const eventA = { action: "click-a", topic: "hero" };
+    const eventB = { action: "click-b", topic: "cards" };
+
+    dataIn$.next(eventA);
+    vi.advanceTimersByTime(10);
+
+    ctrlIn$.next({ tick: "late-control" });
+    vi.advanceTimersByTime(10);
+
+    dataIn$.next(eventB);
+    vi.advanceTimersByTime(10);
+
+    ctrlIn$.next({ tick: "control-only" });
+    vi.advanceTimersByTime(10);
+
+    expect(downstream).toEqual([eventA, eventB]);
+  });
+
   it("keeps legacy replay behavior when leafelement:html is not opted into policy mode", async () => {
     const dataflowlogic = await _leafelement.dataflow(createLambdaCtrl())({
       refnode: "element-node",
