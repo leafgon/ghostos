@@ -545,7 +545,8 @@ const _leafspell = {
             return undefined;
           }
 
-          const output$obj = driveDataflowByCtrlflow(
+          const spellOutput$obj = _leaflogic._default(
+            [{ _stream: _data$.pipe(map((_data_in) => preprocessfunc(_data_in))) }],
             {
               ...controlflow$obj,
               _stream: _ctrl$.pipe(
@@ -560,22 +561,21 @@ const _leafspell = {
                 }),
               ),
             },
-            [{ _stream: _data$ }],
-            undefined,
-            { ...node_context, metastep: "executing parsed spell in the flow: " + spellname },
-            {
-              leaflogic: _leaflogic._default, //spelldefProm, //spelldef._default,
-              datalogic: {
-                pre: preprocessfunc,
-                post: postprocessfunc,
-              },
-            },
           );
 
-          return zip(output$obj._control._stream, output$obj._stream).pipe(
+          if (
+            typeof spellOutput$obj?._control?._stream?.pipe !== "function" ||
+            typeof spellOutput$obj?._stream?.pipe !== "function"
+          ) {
+            console.error("LEAF Error: spell execution did not return stream outputs");
+            return undefined;
+          }
+
+          return zip(spellOutput$obj._control._stream, spellOutput$obj._stream).pipe(
             map(([_ctrl_out, _data_out]) => {
               _ctrl_out?.sid?.pop();
-              return [_ctrl_out, _data_out];
+              const _postprocessed_data = postprocessfunc(_data_out);
+              return [_ctrl_out, _postprocessed_data];
             }),
             finalize(() => {
               console.log("spell stream _executeSpell: finalizing stream 4 spell, ", spellname);
