@@ -61,6 +61,34 @@ const makeCastSpellEvent = (action) =>
     input: { action, topic: "hero" },
   });
 
+const createGenericRuntimeSpellLambdaCtrl = () => {
+  const lambdactrl = createLambdaCtrl();
+  const getNodeAttributes = (nodeuuid) => {
+    if (nodeuuid === "target-node") {
+      return {
+        leafnode: {
+          data: {
+            leaf: {
+              logic: {
+                type: "leafspelldef",
+                args: { spellname: "runtime-target" },
+              },
+            },
+          },
+        },
+      };
+    }
+
+    return {
+      leafnode: { data: { leaf: { logic: { type: "leafspell", args: {} } } } },
+    };
+  };
+
+  lambdactrl.gos.etaTree.leafgraph.graph.dataflow.getNodeAttributes = getNodeAttributes;
+  lambdactrl.gos.etaTree.hostEtaTree.leafgraph.graph.dataflow.getNodeAttributes = getNodeAttributes;
+  return lambdactrl;
+};
+
 describe("leafspell runtime trigger policy", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -298,6 +326,57 @@ describe("leafspell runtime trigger policy", () => {
 
     expect(downstream).toEqual([firstInput]);
     expect(lambdactrl.gos.etaTree.etaReduceLEAFNode).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries unresolved generic runtime spell definitions and emits first input", async () => {
+    const passThroughSpell = {
+      _default: ([inputObj], controlflowObj) => ({
+        _stream: inputObj._stream,
+        _control: controlflowObj,
+      }),
+    };
+
+    const lambdactrl = createGenericRuntimeSpellLambdaCtrl();
+    let lookupAttemptCount = 0;
+    lambdactrl.gos.etaTree.lookupLEAFNodeMethods = vi.fn(async () => {
+      lookupAttemptCount += 1;
+      return lookupAttemptCount === 1 ? undefined : passThroughSpell;
+    });
+
+    const dataflowlogic = await _leafspell.dataflow(lambdactrl)({
+      refnode: "spell-node",
+      refnodedata: {
+        leaf: {
+          logic: {
+            type: "leafspell",
+            args: { spellname: "{*}" },
+          },
+        },
+      },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const downstream = [];
+    output$obj._stream.subscribe((value) => {
+      downstream.push(value);
+    });
+    output$obj._control._stream.subscribe(() => {});
+
+    const firstInput = makeCastSpellEvent("click-a")._content.input;
+
+    dataIn$.next(makeCastSpellEvent("click-a"));
+    await vi.runAllTimersAsync();
+
+    expect(downstream).toEqual([firstInput]);
+    expect(lambdactrl.gos.etaTree.lookupLEAFNodeMethods).toHaveBeenCalledTimes(2);
   });
 
   it("does not lag one input behind when a spell emits control before data", async () => {
