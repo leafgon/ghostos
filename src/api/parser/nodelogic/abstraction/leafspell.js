@@ -59,6 +59,7 @@ const GENERIC_SPELLNAME = "{*}";
 const LEAFSPELL_RUNTIME_TARGET_KEY = "node:leafspell";
 const SPELL_RESOLUTION_RETRY_DELAYS_MS = Object.freeze([5, 20, 60, 120]);
 const SPELL_RESOLUTION_TIMEOUT_MS = 30000;
+const SPELL_RESOLUTION_RETRY_BACKOFF_MS = 250;
 const LEAFSPELL_POLICY_BUILD_DEFAULTS = Object.freeze({
   featureFlags: Object.freeze({
     defaultTriggerMode: "policy",
@@ -612,6 +613,7 @@ const _leafspell = {
           let spell_subscription = undefined;
           let spell_subscription_setup_prom = undefined;
           const pending_combined_inputs = [];
+          let spell_resolution_retry_backoff_until_ms = 0;
 
           const queueCombinedInput = (_combined_in) => {
             pending_combined_inputs.push(_combined_in);
@@ -646,6 +648,13 @@ const _leafspell = {
               //});
 
               if (spell_subscription === undefined && spellprom) {
+                if (Date.now() < spell_resolution_retry_backoff_until_ms) {
+                  setTimeout(() => {
+                    spell_output_relay$.next(_combined_in);
+                  }, 1);
+                  return spell_output_relay$;
+                }
+
                 queueCombinedInput(_combined_in);
 
                 if (spell_subscription_setup_prom === undefined) {
@@ -667,10 +676,13 @@ const _leafspell = {
                   )
                     .then((spell_output$) => {
                       if (spell_output$ === undefined) {
+                        spell_resolution_retry_backoff_until_ms =
+                          Date.now() + SPELL_RESOLUTION_RETRY_BACKOFF_MS;
                         // fail-open passthrough: keep downstream graph execution alive even when
                         // a spell cannot be resolved at runtime.
                         failOpenPendingCombinedInputs();
                       } else {
+                        spell_resolution_retry_backoff_until_ms = 0;
                         spell_subscription = spell_output$.subscribe({
                           next: (_next_out) => {
                             console.log(`leafspell ${spellname} output: ${_next_out}`);
@@ -695,6 +707,8 @@ const _leafspell = {
                     })
                     .catch((error) => {
                       console.error(`leafspell ${spellname} execution failed:`, error);
+                      spell_resolution_retry_backoff_until_ms =
+                        Date.now() + SPELL_RESOLUTION_RETRY_BACKOFF_MS;
                       spell_subscription = undefined;
                       failOpenPendingCombinedInputs();
                     })
@@ -754,6 +768,7 @@ const _leafspell = {
           let spell_subscription = undefined;
           let spell_subscription_setup_prom = undefined;
           const pending_runtime_inputs = [];
+          let runtime_spell_resolution_retry_backoff_until_ms = 0;
 
           const queuePendingRuntimeInput = (pendingRuntimeInput) => {
             pending_runtime_inputs.push(pendingRuntimeInput);
@@ -823,6 +838,25 @@ const _leafspell = {
                   ["leafspelldef", "leaflabel"].includes(refnodedata?.leaf?.logic?.type)
                 ) // sanity check
                 {
+                  if (Date.now() < runtime_spell_resolution_retry_backoff_until_ms) {
+                    setTimeout(() => {
+                      spell_output_relay$.next(
+                        toGenericSpellFallbackTuple({
+                          combinedIn: _combined_in,
+                          spellname,
+                          refnode,
+                          reason: "runtime_spell_unresolved",
+                          triggerInput: _data_in,
+                          emittedInput: spell_input,
+                          runtimeSpellname: refnodedata?.leaf?.logic?.args?.spellname,
+                          runtimeRefnode: spell_nodeuuid,
+                          metadata: genericSpellFallbackMetadata,
+                        }),
+                      );
+                    }, 1);
+                    return spell_output_relay$;
+                  }
+
                   const runtime_spellname = refnodedata.leaf.logic.args.spellname;
                   const pendingRuntimeInput = {
                     combinedIn: _combined_in,
@@ -865,8 +899,11 @@ const _leafspell = {
                       )
                         .then((spell_output$) => {
                           if (spell_output$ === undefined) {
+                            runtime_spell_resolution_retry_backoff_until_ms =
+                              Date.now() + SPELL_RESOLUTION_RETRY_BACKOFF_MS;
                             failOpenPendingRuntimeInputs({ reason: "runtime_spell_unresolved" });
                           } else {
+                            runtime_spell_resolution_retry_backoff_until_ms = 0;
                             spell_subscription = spell_output$.subscribe({
                               next: (_next_out) => {
                                 console.log(`leafspell ${spellname} output: ${_next_out}`);
@@ -894,6 +931,8 @@ const _leafspell = {
                         })
                         .catch((error) => {
                           console.error(`leafspell ${spellname} execution failed:`, error);
+                          runtime_spell_resolution_retry_backoff_until_ms =
+                            Date.now() + SPELL_RESOLUTION_RETRY_BACKOFF_MS;
                           spell_subscription = undefined;
                           failOpenPendingRuntimeInputs({
                             reason: "runtime_spell_execution_error",

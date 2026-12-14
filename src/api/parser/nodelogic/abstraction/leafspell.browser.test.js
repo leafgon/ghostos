@@ -530,6 +530,111 @@ describe("leafspell runtime trigger policy", () => {
     expect(lambdactrl.gos.etaTree.etaReduceLEAFNode).toHaveBeenCalledTimes(5);
   });
 
+  it("fast-fails follow-up unresolved inputs during retry backoff window", async () => {
+    const lambdactrl = createLambdaCtrl();
+    lambdactrl.user.spellbook = {
+      "retry-spell": "target-node",
+    };
+
+    lambdactrl.gos.etaTree.etaReduceLEAFNode = vi.fn(async () => undefined);
+
+    const dataflowlogic = await _leafspell.dataflow(lambdactrl)({
+      refnode: "spell-node",
+      refnodedata: {
+        leaf: {
+          logic: {
+            type: "leafspell",
+            args: { spellname: "retry-spell" },
+          },
+        },
+      },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const downstream = [];
+    output$obj._control._stream
+      .pipe(
+        withLatestFrom(output$obj._stream),
+        map(([_ctrl, dataOut]) => dataOut),
+      )
+      .subscribe((value) => {
+        downstream.push(value);
+      });
+
+    const firstInput = { action: "click-a", topic: "hero" };
+    const secondInput = { action: "click-b", topic: "cards" };
+
+    dataIn$.next(firstInput);
+    await vi.runAllTimersAsync();
+
+    expect(downstream).toEqual([firstInput]);
+    expect(lambdactrl.gos.etaTree.etaReduceLEAFNode).toHaveBeenCalledTimes(5);
+
+    dataIn$.next(secondInput);
+    await vi.advanceTimersByTimeAsync(5);
+
+    expect(downstream).toEqual([firstInput, secondInput]);
+    expect(lambdactrl.gos.etaTree.etaReduceLEAFNode).toHaveBeenCalledTimes(5);
+  });
+
+  it("fast-fails unresolved generic follow-up inputs during retry backoff window", async () => {
+    const lambdactrl = createGenericRuntimeSpellLambdaCtrl();
+    lambdactrl.gos.etaTree.lookupLEAFNodeMethods = vi.fn(async () => undefined);
+
+    const dataflowlogic = await _leafspell.dataflow(lambdactrl)({
+      refnode: "spell-node",
+      refnodedata: {
+        leaf: {
+          logic: {
+            type: "leafspell",
+            args: { spellname: "{*}" },
+          },
+        },
+      },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const downstream = [];
+    output$obj._control._stream
+      .pipe(
+        withLatestFrom(output$obj._stream),
+        map(([_ctrl, dataOut]) => dataOut),
+      )
+      .subscribe((value) => {
+        downstream.push(value);
+      });
+
+    dataIn$.next(makeCastSpellEvent("click-a"));
+    await vi.runAllTimersAsync();
+
+    let emittedActions = downstream.map((value) => value?._content?.emittedInput?.action);
+    expect(emittedActions).toEqual(["click-a"]);
+    expect(lambdactrl.gos.etaTree.lookupLEAFNodeMethods).toHaveBeenCalledTimes(5);
+
+    dataIn$.next(makeCastSpellEvent("click-b"));
+    await vi.advanceTimersByTimeAsync(5);
+
+    emittedActions = downstream.map((value) => value?._content?.emittedInput?.action);
+    expect(emittedActions).toEqual(["click-a", "click-b"]);
+    expect(lambdactrl.gos.etaTree.lookupLEAFNodeMethods).toHaveBeenCalledTimes(5);
+  });
+
   it("serializes setup while spell resolution is pending and preserves input order", async () => {
     const delayedPassThroughSpell = {
       _default: vi.fn(([inputObj], controlflowObj) => ({
