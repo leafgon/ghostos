@@ -283,7 +283,7 @@ export const LEAF_NODE_CORE_LOGIC_REGISTRY: Readonly<{
         lambda: (lambdactrl: any) => ({ refnode, refnodedata, nodelambda, contextuallambda }?: {}) => Promise<{}>;
         methods: (lambdactrl: any) => ({ refnode, refnodedata, nodelambda, contextuallambda }?: {}) => Promise<{
             config: {
-                getConfigData: () => Promise<any>;
+                getConfigData: () => Promise<{} | undefined>;
             };
         }>;
     };

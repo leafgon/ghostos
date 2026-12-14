@@ -6,7 +6,7 @@ export namespace _leafconfig {
     function lambda(lambdactrl: any): ({ refnode, refnodedata, nodelambda, contextuallambda }?: {}) => Promise<{}>;
     function methods(lambdactrl: any): ({ refnode, refnodedata, nodelambda, contextuallambda }?: {}) => Promise<{
         config: {
-            getConfigData: () => Promise<any>;
+            getConfigData: () => Promise<{} | undefined>;
         };
     }>;
 }

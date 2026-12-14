@@ -2,6 +2,7 @@ import { executeLEAFLogic } from "./api/parser/leaf.js";
 import { executeLEAFLogicInSync } from "./api/parser/leaf.js";
 import { subscribeToLEAFLogic } from "./api/parser/leaf.js";
 import { driveDataflowByCtrlflow } from "./api/parser/leaf.js";
+import { driveNodeExecution } from "./api/parser/leaf.js";
 import { parseAddressableGraph } from "./api/parser/leaf.js";
 import { initializeLEAFlakeGQLClient } from "./api/leafio/leaflake.js";
 import { init_gRuntimeLEAFlisp } from "./api/parser/nodelogic/wizardry/leaflisp.js";
@@ -57,6 +58,7 @@ export {
   executeLEAFLogicInSync,
   subscribeToLEAFLogic,
   driveDataflowByCtrlflow,
+  driveNodeExecution,
   parseAddressableGraph,
   initializeLEAFlakeGQLClient,
   init_gRuntimeLEAFlisp,

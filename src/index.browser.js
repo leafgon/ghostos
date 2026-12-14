@@ -2,6 +2,7 @@ import { executeLEAFLogic } from "./index.core.js";
 import { executeLEAFLogicInSync } from "./index.core.js";
 import { subscribeToLEAFLogic } from "./index.core.js";
 import { driveDataflowByCtrlflow } from "./index.core.js";
+import { driveNodeExecution } from "./index.core.js";
 import { parseAddressableGraph } from "./index.core.js";
 import { initializeLEAFlakeGQLClient } from "./index.core.js";
 import { init_gRuntimeLEAFlisp } from "./index.core.js";
@@ -56,6 +57,7 @@ export {
   executeLEAFLogicInSync,
   subscribeToLEAFLogic,
   driveDataflowByCtrlflow,
+  driveNodeExecution,
   parseAddressableGraph,
   initializeLEAFlakeGQLClient,
   init_gRuntimeLEAFlisp,

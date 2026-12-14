@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { Subject } from "rxjs";
 
-import { driveDataflowByCtrlflow } from "./leaf.js";
+import { driveDataflowByCtrlflow, driveNodeExecution } from "./leaf.js";
 
 const waitForAsyncRelay = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 describe("driveDataflowByCtrlflow", () => {
+  it("exports driveNodeExecution as a backward-compatible alias", () => {
+    expect(driveNodeExecution).toBe(driveDataflowByCtrlflow);
+  });
+
   it("waits for a new value from every direct input before each multi-input output", async () => {
     const ctrl$ = new Subject();
     const sourceA$ = new Subject();

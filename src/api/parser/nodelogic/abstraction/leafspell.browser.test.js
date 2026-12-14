@@ -300,6 +300,80 @@ describe("leafspell runtime trigger policy", () => {
     expect(lambdactrl.gos.etaTree.etaReduceLEAFNode).toHaveBeenCalledTimes(2);
   });
 
+  it("does not lag one input behind when a spell emits control before data", async () => {
+    const lambdactrl = createLambdaCtrl();
+    lambdactrl.user.spellbook = {
+      "ordered-spell": "target-node",
+    };
+
+    const laggySpell = {
+      _default: ([inputObj], controlflowObj) => {
+        const spellDataOut$ = new Subject();
+        const spellCtrlOut$ = new Subject();
+        let latestInput;
+
+        inputObj._stream.subscribe((value) => {
+          latestInput = value;
+        });
+
+        controlflowObj._stream.subscribe((ctrlValue) => {
+          spellCtrlOut$.next(ctrlValue);
+          setTimeout(() => {
+            spellDataOut$.next(latestInput);
+          }, 0);
+        });
+
+        return {
+          _stream: spellDataOut$,
+          _control: {
+            _stream: spellCtrlOut$,
+            _config: controlflowObj?._config,
+          },
+        };
+      },
+    };
+
+    lambdactrl.gos.etaTree.etaReduceLEAFNode = vi.fn(async () => laggySpell);
+
+    const dataflowlogic = await _leafspell.dataflow(lambdactrl)({
+      refnode: "spell-node",
+      refnodedata: {
+        leaf: {
+          logic: {
+            type: "leafspell",
+            args: { spellname: "ordered-spell" },
+          },
+        },
+      },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const downstream = [];
+    output$obj._stream.subscribe((value) => {
+      downstream.push(value);
+    });
+    output$obj._control._stream.subscribe(() => {});
+
+    dataIn$.next({ action: "click-a", topic: "hero" });
+    await vi.runAllTimersAsync();
+
+    dataIn$.next({ action: "click-b", topic: "cards" });
+    await vi.runAllTimersAsync();
+
+    expect(downstream).toEqual([
+      { action: "click-a", topic: "hero" },
+      { action: "click-b", topic: "cards" },
+    ]);
+  });
+
   it("keeps legacy replay behavior when node:leafspell is not opted into policy mode", async () => {
     const dataflowlogic = await _leafspell.dataflow(createLambdaCtrl())({
       refnode: "spell-node",

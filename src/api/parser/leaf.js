@@ -943,7 +943,7 @@ const driveDataflowByCtrlflow = (
     //}),
     //map(_ctrl_in => {
     //    if (context.refnode === "a9a46a08-110a-4c44-ac83-3caaf40623c5")
-    //        console.log("_ctrl_in to be registered in leaflogic output", context.refnode, _ctrl_in);
+    //        console.log("_ctrl_in to be registered in nodeflowinterface", context.refnode, _ctrl_in);
     //    return _ctrl_in;
     //}),
     withLatestFrom(leaflogic_out$obj._control._stream),
@@ -1039,6 +1039,8 @@ const driveDataflowByCtrlflow = (
   };
 };
 
+const driveNodeExecution = driveDataflowByCtrlflow;
+
 const parseAddressableGraph = async (addrstr, _etaTree, _refnode) => {
   const lambdactrl = {
     gos: {
@@ -1087,6 +1089,7 @@ export {
   subscribeToLEAFLogic,
   executeLEAFLogicInSync,
   driveDataflowByCtrlflow,
+  driveNodeExecution,
   leafTraceFlow,
   parseAddressableGraph,
   timeoutPromise,
