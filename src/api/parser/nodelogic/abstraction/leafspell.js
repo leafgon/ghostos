@@ -63,6 +63,7 @@ const SPELL_RESOLUTION_RETRY_BACKOFF_MS = 250;
 const LEAFSPELL_POLICY_BUILD_DEFAULTS = Object.freeze({
   featureFlags: Object.freeze({
     defaultTriggerMode: "policy",
+    dataTriggeredTargets: Object.freeze([LEAFSPELL_RUNTIME_TARGET_KEY]),
   }),
 });
 
