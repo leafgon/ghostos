@@ -665,9 +665,9 @@ const _leafloopyspell = {
             loopystopper$.next();
           };
 
-          const startForeverTimeout = () => {
+          const restartForeverTimeout = () => {
             if (loop_started_at_ms === undefined) return;
-            if (forever_timeout_subs !== undefined && !forever_timeout_subs.closed) return;
+            clearForeverTimeout();
             forever_timeout_subs = timer(awaitLoopTimeoutConfig.timeoutMs)
               .pipe(takeUntil(loopystopper$))
               .subscribe(() => {
@@ -831,9 +831,9 @@ const _leafloopyspell = {
                 idxcache = 0;
                 loopydata_cache = [];
                 latest_data_cache = undefined;
-                clearForeverTimeout();
-                startForeverTimeout();
               }
+
+              restartForeverTimeout();
 
               const ctrlSignal = getCurrentCtrlSignal();
               loopymetadata$.next(_data_in);
