@@ -13,6 +13,11 @@ export default defineConfig([
     ignores: [
       "**/*.d.ts",
       ".codex-worktrees/**",
+      ".worktrees/**",
+      ".worktrees*/**",
+      ".tmp/**",
+      ".tmp*/**",
+      "tmp/**",
       "lib/**",
       "imported/**",
       "node_modules/**",

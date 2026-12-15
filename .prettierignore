@@ -2,3 +2,9 @@ lib/
 AGENTS.md
 work-in-progress.md
 tests/fixtures/user-domain-mvp/schema-bundle.json
+.worktrees/
+.worktrees*/
+.codex-worktrees/
+.tmp/
+.tmp*/
+tmp/
