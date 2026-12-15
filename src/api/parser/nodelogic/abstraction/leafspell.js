@@ -57,11 +57,19 @@ const _lookupSpellBook =
 const GENERIC_SPELL_BNAME = "cast-spell";
 const GENERIC_SPELLNAME = "{*}";
 const LEAFSPELL_RUNTIME_TARGET_KEY = "node:leafspell";
+const SPELL_RESOLUTION_RETRY_DELAYS_MS = Object.freeze([5, 20, 60, 120]);
+const SPELL_RESOLUTION_TIMEOUT_MS = 30000;
+const SPELL_RESOLUTION_RETRY_BACKOFF_MS = 250;
 const LEAFSPELL_POLICY_BUILD_DEFAULTS = Object.freeze({
   featureFlags: Object.freeze({
     defaultTriggerMode: "policy",
   }),
 });
+
+const waitForMs = (delayMs) =>
+  new Promise((resolvePromise) => {
+    setTimeout(resolvePromise, delayMs);
+  });
 
 const resolveLeafSpellRuntimeExecution = ({ controlflowObj } = {}) => {
   return resolveRuntimeExecutionPolicy({
@@ -106,6 +114,39 @@ const createDataTriggeredControlStream = ({ inputObjs = [], controlflowObj } = {
     observeOn(asyncScheduler),
     share(),
   );
+};
+
+const extractMenuTestPayload = (inputValue) => {
+  if (
+    inputValue !== null &&
+    typeof inputValue === "object" &&
+    !Array.isArray(inputValue) &&
+    Object.prototype.hasOwnProperty.call(inputValue, "data") &&
+    typeof inputValue?.touchevent?._refnode === "string"
+  ) {
+    return inputValue.data;
+  }
+
+  return inputValue;
+};
+
+const extractCastSpellPayload = (inputValue) => {
+  if (
+    isBottle(inputValue) &&
+    inputValue._bname === GENERIC_SPELL_BNAME &&
+    inputValue?._content !== null &&
+    typeof inputValue?._content === "object" &&
+    Object.prototype.hasOwnProperty.call(inputValue._content, "input")
+  ) {
+    return inputValue._content.input;
+  }
+
+  return inputValue;
+};
+
+const normalizeLeafspellInvocationInput = (inputValue) => {
+  const menuPayload = extractMenuTestPayload(inputValue);
+  return extractCastSpellPayload(menuPayload);
 };
 
 const normalizeText = (value) => (typeof value === "string" ? value.trim() : "");
@@ -275,23 +316,31 @@ const _leafspell = {
       });
       if (spellname === "menudata") console.log("start debugging");
       let _contextuallambda = contextuallambda;
+      let spell_lambda_obj = {};
 
-      let spell_lambda_obj = await etaReduceLambdaGraphs({
-        refnode,
-        nodelambda,
-        contextuallambda: _contextuallambda,
-        etaTree: lambdactrl.gos.etaTree,
-      });
-      const _keywordlist = getEtaContext(spell_lambda_obj);
-      if (_keywordlist.length > 0) {
-        _contextuallambda = _contextuallambda.concat(_keywordlist);
-        spell_lambda_obj = await etaReduceLambdaGraphs({
+      const refreshSpellLambdaContext = async () => {
+        const reduced_lambda_obj = await etaReduceLambdaGraphs({
           refnode,
           nodelambda,
           contextuallambda: _contextuallambda,
           etaTree: lambdactrl.gos.etaTree,
         });
-      }
+        const keywordlist = getEtaContext(reduced_lambda_obj);
+        if (keywordlist.length > 0) {
+          _contextuallambda = [...new Set(_contextuallambda.concat(keywordlist))];
+          spell_lambda_obj = await etaReduceLambdaGraphs({
+            refnode,
+            nodelambda,
+            contextuallambda: _contextuallambda,
+            etaTree: lambdactrl.gos.etaTree,
+          });
+        } else {
+          spell_lambda_obj = reduced_lambda_obj;
+        }
+        return spell_lambda_obj;
+      };
+
+      await refreshSpellLambdaContext();
 
       if (
         [
@@ -356,6 +405,12 @@ const _leafspell = {
           //const spell_lambda_obj = await etaReduceLambdaGraphs({refnode, nodelambda, contextuallambda, etaTree: lambdactrl.gos.etaTree});
           if (spell_lambda_obj && spellname in spell_lambda_obj) {
             _spelldef = spell_lambda_obj[spellname];
+          }
+          if (!_spelldef && Array.isArray(nodelambda) && nodelambda.length > 0) {
+            await refreshSpellLambdaContext();
+            if (spell_lambda_obj && spellname in spell_lambda_obj) {
+              _spelldef = spell_lambda_obj[spellname];
+            }
           }
           // test
           //_spelldef = {_default: input$ => [337]};
@@ -468,7 +523,7 @@ const _leafspell = {
       const resolveSpellDefinition = () =>
         timeoutPromise(
           parseSpellBook(),
-          30000,
+          SPELL_RESOLUTION_TIMEOUT_MS,
           "leafspell.js",
           "LEAF Error: resolving transformation.leaflogic timed out",
           node_context,
@@ -514,7 +569,9 @@ const _leafspell = {
         const preprocessfunc = (_data_in) => {
           //const _data_out = exitDataBus({_bus: _data_in});
           if (refnode === "b5a20ce3-3e67-42cd-9f60-3f70c6acd269") console.log("start debugging");
-          const _data_out = _data_in;
+          const _data_out = is_generic_spell
+            ? _data_in
+            : normalizeLeafspellInvocationInput(_data_in);
           return _data_out;
         };
 
@@ -524,14 +581,17 @@ const _leafspell = {
           return _data_out;
         };
 
-        const _executeSpell = async (_spellprom, _ctrl$, _data$) => {
+        const _executeSpell = async (_spellprom, _ctrl$, _data$, _retrySpellResolver) => {
           let _leaflogic = await _spellprom;
 
-          if (_leaflogic === undefined && !is_generic_spell) {
-            const refreshedSpellDef = await resolveSpellDefinition();
-            if (refreshedSpellDef !== undefined) {
-              spellprom = Promise.resolve(refreshedSpellDef);
-              _leaflogic = refreshedSpellDef;
+          if (_leaflogic === undefined && typeof _retrySpellResolver === "function") {
+            for (const retryDelayMs of SPELL_RESOLUTION_RETRY_DELAYS_MS) {
+              await waitForMs(retryDelayMs);
+              const refreshedSpellDef = await _retrySpellResolver();
+              if (refreshedSpellDef !== undefined) {
+                _leaflogic = refreshedSpellDef;
+                break;
+              }
             }
           }
 
@@ -600,6 +660,27 @@ const _leafspell = {
           const spell_output_relay$ = new Subject();
           const outer_relay_ctrl$ = new Subject(); //BehaviorSubject(_combined_in[1][0]);
           let spell_subscription = undefined;
+          let spell_subscription_setup_prom = undefined;
+          const pending_combined_inputs = [];
+          let spell_resolution_retry_backoff_until_ms = 0;
+
+          const queueCombinedInput = (_combined_in) => {
+            pending_combined_inputs.push(_combined_in);
+          };
+
+          const flushPendingCombinedInputs = () => {
+            while (pending_combined_inputs.length > 0) {
+              const _next_combined_in = pending_combined_inputs.shift();
+              relay_data$.next(_next_combined_in[1]);
+              relay_ctrl$.next(_next_combined_in[0]);
+            }
+          };
+
+          const failOpenPendingCombinedInputs = () => {
+            while (pending_combined_inputs.length > 0) {
+              spell_output_relay$.next(pending_combined_inputs.shift());
+            }
+          };
 
           const _outflow_ctrl$ = _controlflow$obj._stream.pipe(
             //switchMap(_ctrl_in=> {
@@ -616,44 +697,74 @@ const _leafspell = {
               //});
 
               if (spell_subscription === undefined && spellprom) {
-                console.log("spell stream: subscribing spell, ", spellname);
-                if (!spellname)
-                  console.error("undefined spellname: ", JSON.stringify(node_context));
-                _executeSpell(spellprom, relay_ctrl$, relay_data$)
-                  .then((spell_output$) => {
-                    if (spell_output$ === undefined) {
-                      // fail-open passthrough: keep downstream graph execution alive even when
-                      // a spell cannot be resolved at runtime.
-                      spell_output_relay$.next(_combined_in);
-                    } else {
-                      spell_subscription = spell_output$.subscribe({
-                        next: (_next_out) => {
-                          console.log(`leafspell ${spellname} output: ${_next_out}`);
-                          spell_output_relay$.next(_next_out);
-                        },
-                        error: (emsg) => {
-                          console.error(
-                            `leafspell ${spellname} had an error in the subscription stream: ${emsg}`,
-                          );
-                          spell_subscription = undefined;
-                          spell_output_relay$.next(_combined_in);
-                        },
-                        complete: () => {
-                          console.log(`leafspell ${spellname} subscription completed.`);
-                          spell_subscription = undefined;
-                        },
-                      });
-                      setTimeout(() => {
-                        relay_data$.next(_combined_in[1]);
-                        relay_ctrl$.next(_combined_in[0]);
-                      }, 1);
-                    }
-                  })
-                  .catch((error) => {
-                    console.error(`leafspell ${spellname} execution failed:`, error);
-                    spell_subscription = undefined;
+                if (Date.now() < spell_resolution_retry_backoff_until_ms) {
+                  setTimeout(() => {
                     spell_output_relay$.next(_combined_in);
-                  });
+                  }, 1);
+                  return spell_output_relay$;
+                }
+
+                queueCombinedInput(_combined_in);
+
+                if (spell_subscription_setup_prom === undefined) {
+                  console.log("spell stream: subscribing spell, ", spellname);
+                  const retrySpellResolver = async () => {
+                    const refreshedSpellDef = await resolveSpellDefinition();
+                    if (refreshedSpellDef !== undefined) {
+                      spellprom = Promise.resolve(refreshedSpellDef);
+                    }
+                    return refreshedSpellDef;
+                  };
+                  if (!spellname)
+                    console.error("undefined spellname: ", JSON.stringify(node_context));
+                  spell_subscription_setup_prom = _executeSpell(
+                    spellprom,
+                    relay_ctrl$,
+                    relay_data$,
+                    retrySpellResolver,
+                  )
+                    .then((spell_output$) => {
+                      if (spell_output$ === undefined) {
+                        spell_resolution_retry_backoff_until_ms =
+                          Date.now() + SPELL_RESOLUTION_RETRY_BACKOFF_MS;
+                        // fail-open passthrough: keep downstream graph execution alive even when
+                        // a spell cannot be resolved at runtime.
+                        failOpenPendingCombinedInputs();
+                      } else {
+                        spell_resolution_retry_backoff_until_ms = 0;
+                        spell_subscription = spell_output$.subscribe({
+                          next: (_next_out) => {
+                            console.log(`leafspell ${spellname} output: ${_next_out}`);
+                            spell_output_relay$.next(_next_out);
+                          },
+                          error: (emsg) => {
+                            console.error(
+                              `leafspell ${spellname} had an error in the subscription stream: ${emsg}`,
+                            );
+                            spell_subscription = undefined;
+                            failOpenPendingCombinedInputs();
+                          },
+                          complete: () => {
+                            console.log(`leafspell ${spellname} subscription completed.`);
+                            spell_subscription = undefined;
+                          },
+                        });
+                        setTimeout(() => {
+                          flushPendingCombinedInputs();
+                        }, 1);
+                      }
+                    })
+                    .catch((error) => {
+                      console.error(`leafspell ${spellname} execution failed:`, error);
+                      spell_resolution_retry_backoff_until_ms =
+                        Date.now() + SPELL_RESOLUTION_RETRY_BACKOFF_MS;
+                      spell_subscription = undefined;
+                      failOpenPendingCombinedInputs();
+                    })
+                    .finally(() => {
+                      spell_subscription_setup_prom = undefined;
+                    });
+                }
               } else {
                 setTimeout(() => {
                   relay_data$.next(_combined_in[1]);
@@ -704,6 +815,41 @@ const _leafspell = {
           const spell_output_relay$ = new Subject();
           const outer_relay_ctrl$ = new Subject(); //BehaviorSubject(_combined_in[1][0]);
           let spell_subscription = undefined;
+          let spell_subscription_setup_prom = undefined;
+          const pending_runtime_inputs = [];
+          let runtime_spell_resolution_retry_backoff_until_ms = 0;
+
+          const queuePendingRuntimeInput = (pendingRuntimeInput) => {
+            pending_runtime_inputs.push(pendingRuntimeInput);
+          };
+
+          const flushPendingRuntimeInputs = () => {
+            while (pending_runtime_inputs.length > 0) {
+              const nextPendingRuntimeInput = pending_runtime_inputs.shift();
+              relay_data$.next(nextPendingRuntimeInput.emittedInput);
+              relay_ctrl$.next(nextPendingRuntimeInput.combinedIn[0]);
+            }
+          };
+
+          const failOpenPendingRuntimeInputs = ({ reason, error } = {}) => {
+            while (pending_runtime_inputs.length > 0) {
+              const nextPendingRuntimeInput = pending_runtime_inputs.shift();
+              spell_output_relay$.next(
+                toGenericSpellFallbackTuple({
+                  combinedIn: nextPendingRuntimeInput.combinedIn,
+                  spellname,
+                  refnode,
+                  reason,
+                  error,
+                  triggerInput: nextPendingRuntimeInput.triggerInput,
+                  emittedInput: nextPendingRuntimeInput.emittedInput,
+                  runtimeSpellname: nextPendingRuntimeInput.runtimeSpellname,
+                  runtimeRefnode: nextPendingRuntimeInput.runtimeRefnode,
+                  metadata: genericSpellFallbackMetadata,
+                }),
+              );
+            }
+          };
 
           const inflow_data$ =
             _input$objArr.length > 1
@@ -741,95 +887,117 @@ const _leafspell = {
                   ["leafspelldef", "leaflabel"].includes(refnodedata?.leaf?.logic?.type)
                 ) // sanity check
                 {
-                  const runtime_spellname = refnodedata.leaf.logic.args.spellname;
-                  const resolveRuntimeSpellDefinition = async () => {
-                    const resolvedSpell =
-                      await lambdactrl.gos.etaTree.lookupLEAFNodeMethods(spell_nodeuuid);
-                    if (resolvedSpell !== undefined) return resolvedSpell;
-
-                    const retriedSpell =
-                      await lambdactrl.gos.etaTree.lookupLEAFNodeMethods(spell_nodeuuid);
-                    if (retriedSpell !== undefined) {
-                      spellprom = Promise.resolve(retriedSpell);
-                    }
-                    return retriedSpell;
-                  };
-
-                  spellprom = resolveRuntimeSpellDefinition();
-                  console.log("spell stream: subscribing runtime spell, ", runtime_spellname);
-
-                  _executeSpell(spellprom, relay_ctrl$, relay_data$)
-                    .then((spell_output$) => {
-                      if (spell_output$ === undefined) {
-                        spell_output_relay$.next(
-                          toGenericSpellFallbackTuple({
-                            combinedIn: _combined_in,
-                            spellname,
-                            refnode,
-                            reason: "runtime_spell_unresolved",
-                            triggerInput: _data_in,
-                            emittedInput: spell_input,
-                            runtimeSpellname: runtime_spellname,
-                            runtimeRefnode: spell_nodeuuid,
-                            metadata: genericSpellFallbackMetadata,
-                          }),
-                        );
-                      } else {
-                        spell_subscription = spell_output$.subscribe({
-                          next: (_next_out) => {
-                            console.log(`leafspell ${spellname} output: ${_next_out}`);
-                            spell_output_relay$.next(_next_out);
-                          },
-                          error: (emsg) => {
-                            console.error(
-                              `leafspell ${spellname} had an error in the subscription stream: ${emsg}`,
-                            );
-                            spell_subscription = undefined;
-                            spell_output_relay$.next(
-                              toGenericSpellFallbackTuple({
-                                combinedIn: _combined_in,
-                                spellname,
-                                refnode,
-                                reason: "runtime_spell_stream_error",
-                                error: emsg,
-                                triggerInput: _data_in,
-                                emittedInput: spell_input,
-                                runtimeSpellname: runtime_spellname,
-                                runtimeRefnode: spell_nodeuuid,
-                                metadata: genericSpellFallbackMetadata,
-                              }),
-                            );
-                          },
-                          complete: () => {
-                            console.log(`leafspell ${spellname} subscription completed.`);
-                            spell_subscription = undefined;
-                          },
-                        });
-                        setTimeout(() => {
-                          //relay_data$.next(_combined_in[1]);
-                          relay_data$.next(spell_input);
-                          relay_ctrl$.next(_combined_in[0]);
-                        }, 1);
-                      }
-                    })
-                    .catch((error) => {
-                      console.error(`leafspell ${spellname} execution failed:`, error);
-                      spell_subscription = undefined;
+                  if (Date.now() < runtime_spell_resolution_retry_backoff_until_ms) {
+                    setTimeout(() => {
                       spell_output_relay$.next(
                         toGenericSpellFallbackTuple({
                           combinedIn: _combined_in,
                           spellname,
                           refnode,
-                          reason: "runtime_spell_execution_error",
-                          error,
+                          reason: "runtime_spell_unresolved",
                           triggerInput: _data_in,
                           emittedInput: spell_input,
-                          runtimeSpellname: runtime_spellname,
+                          runtimeSpellname: refnodedata?.leaf?.logic?.args?.spellname,
                           runtimeRefnode: spell_nodeuuid,
                           metadata: genericSpellFallbackMetadata,
                         }),
                       );
-                    });
+                    }, 1);
+                    return spell_output_relay$;
+                  }
+
+                  const runtime_spellname = refnodedata.leaf.logic.args.spellname;
+                  const pendingRuntimeInput = {
+                    combinedIn: _combined_in,
+                    triggerInput: _data_in,
+                    emittedInput: spell_input,
+                    runtimeSpellname: runtime_spellname,
+                    runtimeRefnode: spell_nodeuuid,
+                  };
+                  const runtime_node_context = {
+                    ...node_context,
+                    runtimeSpellname: runtime_spellname,
+                    runtimeRefnode: spell_nodeuuid,
+                  };
+                  const resolveRuntimeSpellDefinition = async () => {
+                    const resolvedSpell = await timeoutPromise(
+                      lambdactrl.gos.etaTree.lookupLEAFNodeMethods(spell_nodeuuid),
+                      SPELL_RESOLUTION_TIMEOUT_MS,
+                      "leafspell.js",
+                      "LEAF Error: resolving runtime generic spell logic timed out",
+                      runtime_node_context,
+                    );
+                    if (resolvedSpell !== undefined) {
+                      spellprom = Promise.resolve(resolvedSpell);
+                    }
+                    return resolvedSpell;
+                  };
+
+                  if (spell_subscription === undefined) {
+                    queuePendingRuntimeInput(pendingRuntimeInput);
+
+                    if (spell_subscription_setup_prom === undefined) {
+                      spellprom = resolveRuntimeSpellDefinition();
+                      console.log("spell stream: subscribing runtime spell, ", runtime_spellname);
+
+                      spell_subscription_setup_prom = _executeSpell(
+                        spellprom,
+                        relay_ctrl$,
+                        relay_data$,
+                        resolveRuntimeSpellDefinition,
+                      )
+                        .then((spell_output$) => {
+                          if (spell_output$ === undefined) {
+                            runtime_spell_resolution_retry_backoff_until_ms =
+                              Date.now() + SPELL_RESOLUTION_RETRY_BACKOFF_MS;
+                            failOpenPendingRuntimeInputs({ reason: "runtime_spell_unresolved" });
+                          } else {
+                            runtime_spell_resolution_retry_backoff_until_ms = 0;
+                            spell_subscription = spell_output$.subscribe({
+                              next: (_next_out) => {
+                                console.log(`leafspell ${spellname} output: ${_next_out}`);
+                                spell_output_relay$.next(_next_out);
+                              },
+                              error: (emsg) => {
+                                console.error(
+                                  `leafspell ${spellname} had an error in the subscription stream: ${emsg}`,
+                                );
+                                spell_subscription = undefined;
+                                failOpenPendingRuntimeInputs({
+                                  reason: "runtime_spell_stream_error",
+                                  error: emsg,
+                                });
+                              },
+                              complete: () => {
+                                console.log(`leafspell ${spellname} subscription completed.`);
+                                spell_subscription = undefined;
+                              },
+                            });
+                            setTimeout(() => {
+                              flushPendingRuntimeInputs();
+                            }, 1);
+                          }
+                        })
+                        .catch((error) => {
+                          console.error(`leafspell ${spellname} execution failed:`, error);
+                          runtime_spell_resolution_retry_backoff_until_ms =
+                            Date.now() + SPELL_RESOLUTION_RETRY_BACKOFF_MS;
+                          spell_subscription = undefined;
+                          failOpenPendingRuntimeInputs({
+                            reason: "runtime_spell_execution_error",
+                            error,
+                          });
+                        })
+                        .finally(() => {
+                          spell_subscription_setup_prom = undefined;
+                        });
+                    }
+                  } else {
+                    setTimeout(() => {
+                      relay_data$.next(spell_input);
+                      relay_ctrl$.next(_combined_in[0]);
+                    }, 1);
+                  }
                 } else {
                   const runtime_target_node_type = refnodedata?.leaf?.logic?.type;
                   setTimeout(() => {
