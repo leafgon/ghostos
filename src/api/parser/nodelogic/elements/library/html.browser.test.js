@@ -90,4 +90,52 @@ describe("html leafelement", () => {
       ctrlSub.unsubscribe();
     }
   });
+
+  it("emits elementio callback events after cold-start template sync", async () => {
+    const { output$obj, datainput$, ctrlinput$ } = initHtmlFlow();
+    const ctrlSub = output$obj._control._stream.subscribe(() => {});
+
+    try {
+      const outputs = [];
+      output$obj._stream.subscribe((value) => {
+        outputs.push(value);
+      });
+
+      datainput$.next(doBottle("menu", { topic: "hero" }));
+      ctrlinput$.next({ _bname: "accio", _content: "ctrl_accio" });
+      await wait(120);
+
+      const callback = outputs[0]?._content?.element?.componentdata?.callback;
+      expect(typeof callback).toBe("function");
+
+      callback({
+        _bname: "hero.pick",
+        _content: { action: "pick-topic", topic: "intro" },
+      });
+      await wait(80);
+
+      callback({
+        _bname: "card.open",
+        _content: { action: "open-card-a", topic: "card-a" },
+      });
+      await wait(80);
+
+      expect(outputs).toHaveLength(3);
+      expect(outputs[0]?._bname).toBe("screenio");
+      expect(outputs[1]).toMatchObject({
+        _bname: "elementio",
+        _content: {
+          _bname: "hero.pick",
+        },
+      });
+      expect(outputs[2]).toMatchObject({
+        _bname: "elementio",
+        _content: {
+          _bname: "card.open",
+        },
+      });
+    } finally {
+      ctrlSub.unsubscribe();
+    }
+  });
 });
