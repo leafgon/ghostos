@@ -61,6 +61,13 @@ const makeCastSpellEvent = (action) =>
     input: { action, topic: "hero" },
   });
 
+const makeMenuTestWrapper = (payload) => ({
+  touchevent: {
+    _refnode: "target-node",
+  },
+  data: payload,
+});
+
 const createGenericRuntimeSpellLambdaCtrl = () => {
   const lambdactrl = createLambdaCtrl();
   const getNodeAttributes = (nodeuuid) => {
@@ -326,6 +333,169 @@ describe("leafspell runtime trigger policy", () => {
 
     expect(downstream).toEqual([firstInput]);
     expect(lambdactrl.gos.etaTree.etaReduceLEAFNode).toHaveBeenCalledTimes(4);
+  });
+
+  it("unwraps menu-test invocation envelopes for non-generic leafspell calls", async () => {
+    const passThroughSpell = {
+      _default: ([inputObj], controlflowObj) => ({
+        _stream: inputObj._stream,
+        _control: controlflowObj,
+      }),
+    };
+
+    const lambdactrl = createLambdaCtrl();
+    lambdactrl.user.spellbook = {
+      "test3-html-element": "target-node",
+    };
+    lambdactrl.gos.etaTree.etaReduceLEAFNode = vi.fn(async () => passThroughSpell);
+
+    const dataflowlogic = await _leafspell.dataflow(lambdactrl)({
+      refnode: "spell-node",
+      refnodedata: {
+        leaf: {
+          logic: {
+            type: "leafspell",
+            args: { spellname: "test3-html-element" },
+          },
+        },
+      },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const downstream = [];
+    output$obj._stream.subscribe((value) => {
+      downstream.push(value);
+    });
+    output$obj._control._stream.subscribe(() => {});
+
+    const firstInput = { action: "click-a", topic: "hero" };
+    dataIn$.next(makeMenuTestWrapper(firstInput));
+    await vi.runAllTimersAsync();
+
+    expect(downstream).toEqual([firstInput]);
+  });
+
+  it("unwraps cast-spell invocation envelopes for non-generic leafspell calls", async () => {
+    const passThroughSpell = {
+      _default: ([inputObj], controlflowObj) => ({
+        _stream: inputObj._stream,
+        _control: controlflowObj,
+      }),
+    };
+
+    const lambdactrl = createLambdaCtrl();
+    lambdactrl.user.spellbook = {
+      "test3-html-element": "target-node",
+    };
+    lambdactrl.gos.etaTree.etaReduceLEAFNode = vi.fn(async () => passThroughSpell);
+
+    const dataflowlogic = await _leafspell.dataflow(lambdactrl)({
+      refnode: "spell-node",
+      refnodedata: {
+        leaf: {
+          logic: {
+            type: "leafspell",
+            args: { spellname: "test3-html-element" },
+          },
+        },
+      },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const downstream = [];
+    output$obj._stream.subscribe((value) => {
+      downstream.push(value);
+    });
+    output$obj._control._stream.subscribe(() => {});
+
+    const firstInput = { action: "click-a", topic: "hero" };
+    dataIn$.next(
+      doBottle("cast-spell", {
+        nodeuuid: "target-node",
+        input: firstInput,
+      }),
+    );
+    await vi.runAllTimersAsync();
+
+    expect(downstream).toEqual([firstInput]);
+  });
+
+  it("refreshes imported lambda spell mappings when initial lookup is unresolved", async () => {
+    const importedSpell = {
+      _default: ([inputObj], controlflowObj) => ({
+        _stream: inputObj._stream.pipe(
+          map((value) => ({
+            ...value,
+            resolvedBy: "lambda-import",
+          })),
+        ),
+        _control: controlflowObj,
+      }),
+    };
+
+    const lambdactrl = createLambdaCtrl();
+    etaReduceLambdaGraphs.mockReset();
+    etaReduceLambdaGraphs
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({
+        "test-html-element": importedSpell,
+      });
+
+    const dataflowlogic = await _leafspell.dataflow(lambdactrl)({
+      refnode: "spell-node",
+      refnodedata: {
+        leaf: {
+          logic: {
+            type: "leafspell",
+            args: { spellname: "test-html-element" },
+          },
+        },
+      },
+      nodelambda: ["imported-graph-node"],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const downstream = [];
+    output$obj._stream.subscribe((value) => {
+      downstream.push(value);
+    });
+    output$obj._control._stream.subscribe(() => {});
+
+    dataIn$.next({ action: "click-a", topic: "hero" });
+    await vi.runAllTimersAsync();
+
+    expect(downstream).toEqual([
+      {
+        action: "click-a",
+        topic: "hero",
+        resolvedBy: "lambda-import",
+      },
+    ]);
+    expect(etaReduceLambdaGraphs).toHaveBeenCalledTimes(3);
   });
 
   it("waits for delayed generic runtime spell definitions and emits first input", async () => {

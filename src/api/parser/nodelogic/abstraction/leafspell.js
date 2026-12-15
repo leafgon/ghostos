@@ -116,6 +116,39 @@ const createDataTriggeredControlStream = ({ inputObjs = [], controlflowObj } = {
   );
 };
 
+const extractMenuTestPayload = (inputValue) => {
+  if (
+    inputValue !== null &&
+    typeof inputValue === "object" &&
+    !Array.isArray(inputValue) &&
+    Object.prototype.hasOwnProperty.call(inputValue, "data") &&
+    typeof inputValue?.touchevent?._refnode === "string"
+  ) {
+    return inputValue.data;
+  }
+
+  return inputValue;
+};
+
+const extractCastSpellPayload = (inputValue) => {
+  if (
+    isBottle(inputValue) &&
+    inputValue._bname === GENERIC_SPELL_BNAME &&
+    inputValue?._content !== null &&
+    typeof inputValue?._content === "object" &&
+    Object.prototype.hasOwnProperty.call(inputValue._content, "input")
+  ) {
+    return inputValue._content.input;
+  }
+
+  return inputValue;
+};
+
+const normalizeLeafspellInvocationInput = (inputValue) => {
+  const menuPayload = extractMenuTestPayload(inputValue);
+  return extractCastSpellPayload(menuPayload);
+};
+
 const normalizeText = (value) => (typeof value === "string" ? value.trim() : "");
 
 const normalizeLeafgraphNamespace = ({ hostDomain, graphaddrstr, domain, appid } = {}) => {
@@ -283,23 +316,31 @@ const _leafspell = {
       });
       if (spellname === "menudata") console.log("start debugging");
       let _contextuallambda = contextuallambda;
+      let spell_lambda_obj = {};
 
-      let spell_lambda_obj = await etaReduceLambdaGraphs({
-        refnode,
-        nodelambda,
-        contextuallambda: _contextuallambda,
-        etaTree: lambdactrl.gos.etaTree,
-      });
-      const _keywordlist = getEtaContext(spell_lambda_obj);
-      if (_keywordlist.length > 0) {
-        _contextuallambda = _contextuallambda.concat(_keywordlist);
-        spell_lambda_obj = await etaReduceLambdaGraphs({
+      const refreshSpellLambdaContext = async () => {
+        const reduced_lambda_obj = await etaReduceLambdaGraphs({
           refnode,
           nodelambda,
           contextuallambda: _contextuallambda,
           etaTree: lambdactrl.gos.etaTree,
         });
-      }
+        const keywordlist = getEtaContext(reduced_lambda_obj);
+        if (keywordlist.length > 0) {
+          _contextuallambda = [...new Set(_contextuallambda.concat(keywordlist))];
+          spell_lambda_obj = await etaReduceLambdaGraphs({
+            refnode,
+            nodelambda,
+            contextuallambda: _contextuallambda,
+            etaTree: lambdactrl.gos.etaTree,
+          });
+        } else {
+          spell_lambda_obj = reduced_lambda_obj;
+        }
+        return spell_lambda_obj;
+      };
+
+      await refreshSpellLambdaContext();
 
       if (
         [
@@ -364,6 +405,12 @@ const _leafspell = {
           //const spell_lambda_obj = await etaReduceLambdaGraphs({refnode, nodelambda, contextuallambda, etaTree: lambdactrl.gos.etaTree});
           if (spell_lambda_obj && spellname in spell_lambda_obj) {
             _spelldef = spell_lambda_obj[spellname];
+          }
+          if (!_spelldef && Array.isArray(nodelambda) && nodelambda.length > 0) {
+            await refreshSpellLambdaContext();
+            if (spell_lambda_obj && spellname in spell_lambda_obj) {
+              _spelldef = spell_lambda_obj[spellname];
+            }
           }
           // test
           //_spelldef = {_default: input$ => [337]};
@@ -522,7 +569,9 @@ const _leafspell = {
         const preprocessfunc = (_data_in) => {
           //const _data_out = exitDataBus({_bus: _data_in});
           if (refnode === "b5a20ce3-3e67-42cd-9f60-3f70c6acd269") console.log("start debugging");
-          const _data_out = _data_in;
+          const _data_out = is_generic_spell
+            ? _data_in
+            : normalizeLeafspellInvocationInput(_data_in);
           return _data_out;
         };
 
