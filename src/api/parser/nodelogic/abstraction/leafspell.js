@@ -664,6 +664,15 @@ const _leafspell = {
           const pending_combined_inputs = [];
           let spell_resolution_retry_backoff_until_ms = 0;
 
+          const normalizeCombinedInputForFallback = (_combined_in) => {
+            try {
+              return [_combined_in[0], preprocessfunc(_combined_in[1])];
+            } catch (error) {
+              console.error("leafspell fallback normalization failed:", error);
+              return _combined_in;
+            }
+          };
+
           const queueCombinedInput = (_combined_in) => {
             pending_combined_inputs.push(_combined_in);
           };
@@ -678,7 +687,8 @@ const _leafspell = {
 
           const failOpenPendingCombinedInputs = () => {
             while (pending_combined_inputs.length > 0) {
-              spell_output_relay$.next(pending_combined_inputs.shift());
+              const nextCombinedInput = pending_combined_inputs.shift();
+              spell_output_relay$.next(normalizeCombinedInputForFallback(nextCombinedInput));
             }
           };
 
@@ -699,7 +709,7 @@ const _leafspell = {
               if (spell_subscription === undefined && spellprom) {
                 if (Date.now() < spell_resolution_retry_backoff_until_ms) {
                   setTimeout(() => {
-                    spell_output_relay$.next(_combined_in);
+                    spell_output_relay$.next(normalizeCombinedInputForFallback(_combined_in));
                   }, 1);
                   return spell_output_relay$;
                 }

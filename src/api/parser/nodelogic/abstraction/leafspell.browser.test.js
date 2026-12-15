@@ -335,6 +335,48 @@ describe("leafspell runtime trigger policy", () => {
     expect(lambdactrl.gos.etaTree.etaReduceLEAFNode).toHaveBeenCalledTimes(4);
   });
 
+  it("keeps menu-test payload unwrapped when unresolved cold-start fallback is used", async () => {
+    const lambdactrl = createLambdaCtrl();
+    lambdactrl.user.spellbook = {
+      "retry-spell": "target-node",
+    };
+    lambdactrl.gos.etaTree.etaReduceLEAFNode = vi.fn(async () => undefined);
+
+    const dataflowlogic = await _leafspell.dataflow(lambdactrl)({
+      refnode: "spell-node",
+      refnodedata: {
+        leaf: {
+          logic: {
+            type: "leafspell",
+            args: { spellname: "retry-spell" },
+          },
+        },
+      },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const downstream = [];
+    output$obj._stream.subscribe((value) => {
+      downstream.push(value);
+    });
+    output$obj._control._stream.subscribe(() => {});
+
+    const firstInput = { action: "click-a", topic: "hero" };
+
+    dataIn$.next(makeMenuTestWrapper(firstInput));
+    await vi.runAllTimersAsync();
+
+    expect(downstream).toEqual([firstInput]);
+  });
+
   it("unwraps menu-test invocation envelopes for non-generic leafspell calls", async () => {
     const passThroughSpell = {
       _default: ([inputObj], controlflowObj) => ({
