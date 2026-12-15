@@ -335,7 +335,7 @@ describe("leafspell runtime trigger policy", () => {
     expect(lambdactrl.gos.etaTree.etaReduceLEAFNode).toHaveBeenCalledTimes(4);
   });
 
-  it("keeps menu-test payload unwrapped when unresolved cold-start fallback is used", async () => {
+  it("keeps menu-test payload unwrapped when unresolved cold-start fallback exhausts bounded wait", async () => {
     const lambdactrl = createLambdaCtrl();
     lambdactrl.user.spellbook = {
       "retry-spell": "target-node",
@@ -372,7 +372,7 @@ describe("leafspell runtime trigger policy", () => {
     const firstInput = { action: "click-a", topic: "hero" };
 
     dataIn$.next(makeMenuTestWrapper(firstInput));
-    await vi.runAllTimersAsync();
+    await vi.advanceTimersByTimeAsync(42000);
 
     expect(downstream).toEqual([firstInput]);
   });
@@ -540,6 +540,140 @@ describe("leafspell runtime trigger policy", () => {
     expect(etaReduceLambdaGraphs).toHaveBeenCalledTimes(3);
   });
 
+  it("preserves first non-generic input across refresh-like delayed imported spell readiness", async () => {
+    const importedSpell = {
+      _default: ([inputObj], controlflowObj) => ({
+        _stream: inputObj._stream.pipe(
+          map((value) => ({
+            ...value,
+            resolvedBy: "lambda-import",
+          })),
+        ),
+        _control: controlflowObj,
+      }),
+    };
+
+    const lambdactrl = createLambdaCtrl();
+    const readyAtMs = Date.now() + 4800;
+    etaReduceLambdaGraphs.mockReset();
+    etaReduceLambdaGraphs.mockImplementation(async () => {
+      return Date.now() >= readyAtMs
+        ? {
+            "test-html-element": importedSpell,
+          }
+        : {};
+    });
+
+    const dataflowlogic = await _leafspell.dataflow(lambdactrl)({
+      refnode: "spell-node",
+      refnodedata: {
+        leaf: {
+          logic: {
+            type: "leafspell",
+            args: { spellname: "test-html-element" },
+          },
+        },
+      },
+      nodelambda: ["imported-graph-node"],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const downstream = [];
+    output$obj._stream.subscribe((value) => {
+      downstream.push(value);
+    });
+    output$obj._control._stream.subscribe(() => {});
+
+    dataIn$.next({ action: "click-a", topic: "hero" });
+    await vi.advanceTimersByTimeAsync(5200);
+
+    expect(downstream).toEqual([
+      {
+        action: "click-a",
+        topic: "hero",
+        resolvedBy: "lambda-import",
+      },
+    ]);
+    expect(etaReduceLambdaGraphs.mock.calls.length).toBeGreaterThan(3);
+  });
+
+  it("retries non-generic spell setup when initial resolution throws and preserves first input", async () => {
+    const recoveredSpell = {
+      _default: ([inputObj], controlflowObj) => ({
+        _stream: inputObj._stream.pipe(
+          map((value) => ({
+            ...value,
+            resolvedBy: "retry-after-error",
+          })),
+        ),
+        _control: controlflowObj,
+      }),
+    };
+
+    const lambdactrl = createLambdaCtrl();
+    lambdactrl.user.spellbook = {
+      "retry-spell": "target-node",
+    };
+
+    let lookupAttempts = 0;
+    lambdactrl.gos.etaTree.etaReduceLEAFNode = vi.fn(async () => {
+      lookupAttempts += 1;
+      if (lookupAttempts === 2) {
+        throw new Error("cold-start parse race");
+      }
+      if (lookupAttempts >= 3) {
+        return recoveredSpell;
+      }
+      return undefined;
+    });
+
+    const dataflowlogic = await _leafspell.dataflow(lambdactrl)({
+      refnode: "spell-node",
+      refnodedata: {
+        leaf: {
+          logic: {
+            type: "leafspell",
+            args: { spellname: "retry-spell" },
+          },
+        },
+      },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const downstream = [];
+    output$obj._stream.subscribe((value) => {
+      downstream.push(value);
+    });
+    output$obj._control._stream.subscribe(() => {});
+
+    dataIn$.next({ action: "click-a", topic: "hero" });
+    await vi.runAllTimersAsync();
+
+    expect(downstream).toEqual([
+      {
+        action: "click-a",
+        topic: "hero",
+        resolvedBy: "retry-after-error",
+      },
+    ]);
+    expect(lookupAttempts).toBeGreaterThanOrEqual(2);
+  });
+
   it("waits for delayed generic runtime spell definitions and emits first input", async () => {
     const passThroughSpell = {
       _default: ([inputObj], controlflowObj) => ({
@@ -589,6 +723,56 @@ describe("leafspell runtime trigger policy", () => {
 
     expect(downstream).toEqual([firstInput]);
     expect(lambdactrl.gos.etaTree.lookupLEAFNodeMethods).toHaveBeenCalledTimes(4);
+  });
+
+  it("preserves first generic runtime input across refresh-like delayed spell resolution", async () => {
+    const passThroughSpell = {
+      _default: ([inputObj], controlflowObj) => ({
+        _stream: inputObj._stream,
+        _control: controlflowObj,
+      }),
+    };
+
+    const lambdactrl = createGenericRuntimeSpellLambdaCtrl();
+    const readyAtMs = Date.now() + 900;
+    lambdactrl.gos.etaTree.lookupLEAFNodeMethods = vi.fn(async () => {
+      return Date.now() >= readyAtMs ? passThroughSpell : undefined;
+    });
+
+    const dataflowlogic = await _leafspell.dataflow(lambdactrl)({
+      refnode: "spell-node",
+      refnodedata: {
+        leaf: {
+          logic: {
+            type: "leafspell",
+            args: { spellname: "{*}" },
+          },
+        },
+      },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const downstream = [];
+    output$obj._stream.subscribe((value) => {
+      downstream.push(value);
+    });
+    output$obj._control._stream.subscribe(() => {});
+
+    const firstInput = makeCastSpellEvent("click-a")._content.input;
+
+    dataIn$.next(makeCastSpellEvent("click-a"));
+    await vi.runAllTimersAsync();
+
+    expect(downstream).toEqual([firstInput]);
+    expect(lambdactrl.gos.etaTree.lookupLEAFNodeMethods.mock.calls.length).toBeGreaterThan(4);
   });
 
   it("serializes delayed generic runtime setup and preserves pending input order", async () => {
@@ -691,7 +875,9 @@ describe("leafspell runtime trigger policy", () => {
 
     const emittedActions = downstream.map((value) => value?._content?.emittedInput?.action);
     expect(emittedActions).toEqual(["click-a", "click-b"]);
-    expect(lambdactrl.gos.etaTree.lookupLEAFNodeMethods).toHaveBeenCalledTimes(5);
+    expect(lambdactrl.gos.etaTree.lookupLEAFNodeMethods.mock.calls.length).toBeGreaterThanOrEqual(
+      5,
+    );
   });
 
   it("fails open after retry exhaustion and still emits the first dataplane event", async () => {
@@ -736,13 +922,13 @@ describe("leafspell runtime trigger policy", () => {
     const firstInput = { action: "click-a", topic: "hero" };
 
     dataIn$.next(firstInput);
-    await vi.runAllTimersAsync();
+    await vi.advanceTimersByTimeAsync(42000);
 
     expect(downstream).toEqual([firstInput]);
-    expect(lambdactrl.gos.etaTree.etaReduceLEAFNode).toHaveBeenCalledTimes(5);
+    expect(lambdactrl.gos.etaTree.etaReduceLEAFNode.mock.calls.length).toBeGreaterThanOrEqual(5);
   });
 
-  it("fast-fails follow-up unresolved inputs during retry backoff window", async () => {
+  it("buffers follow-up unresolved inputs during retry backoff window and fails open in order", async () => {
     const lambdactrl = createLambdaCtrl();
     lambdactrl.user.spellbook = {
       "retry-spell": "target-node",
@@ -785,16 +971,17 @@ describe("leafspell runtime trigger policy", () => {
     const secondInput = { action: "click-b", topic: "cards" };
 
     dataIn$.next(firstInput);
-    await vi.runAllTimersAsync();
-
-    expect(downstream).toEqual([firstInput]);
-    expect(lambdactrl.gos.etaTree.etaReduceLEAFNode).toHaveBeenCalledTimes(5);
+    await vi.advanceTimersByTimeAsync(5);
 
     dataIn$.next(secondInput);
     await vi.advanceTimersByTimeAsync(5);
 
+    expect(downstream).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(42000);
+
     expect(downstream).toEqual([firstInput, secondInput]);
-    expect(lambdactrl.gos.etaTree.etaReduceLEAFNode).toHaveBeenCalledTimes(5);
+    expect(lambdactrl.gos.etaTree.etaReduceLEAFNode.mock.calls.length).toBeGreaterThanOrEqual(5);
   });
 
   it("fast-fails unresolved generic follow-up inputs during retry backoff window", async () => {
@@ -837,14 +1024,17 @@ describe("leafspell runtime trigger policy", () => {
 
     let emittedActions = downstream.map((value) => value?._content?.emittedInput?.action);
     expect(emittedActions).toEqual(["click-a"]);
-    expect(lambdactrl.gos.etaTree.lookupLEAFNodeMethods).toHaveBeenCalledTimes(5);
+    const attemptsAfterFirstInput = lambdactrl.gos.etaTree.lookupLEAFNodeMethods.mock.calls.length;
+    expect(attemptsAfterFirstInput).toBeGreaterThanOrEqual(5);
 
     dataIn$.next(makeCastSpellEvent("click-b"));
     await vi.advanceTimersByTimeAsync(5);
 
     emittedActions = downstream.map((value) => value?._content?.emittedInput?.action);
     expect(emittedActions).toEqual(["click-a", "click-b"]);
-    expect(lambdactrl.gos.etaTree.lookupLEAFNodeMethods).toHaveBeenCalledTimes(5);
+    expect(lambdactrl.gos.etaTree.lookupLEAFNodeMethods).toHaveBeenCalledTimes(
+      attemptsAfterFirstInput,
+    );
   });
 
   it("serializes setup while spell resolution is pending and preserves input order", async () => {

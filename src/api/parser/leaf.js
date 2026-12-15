@@ -6,7 +6,7 @@
  * 16 Dec 2021
  *
  */
-import { map, share, takeUntil, switchMap, withLatestFrom, filter } from "rxjs/operators";
+import { map, scan, share, takeUntil, switchMap, withLatestFrom, filter } from "rxjs/operators";
 import { merge, BehaviorSubject, Subject, zip, combineLatest } from "rxjs";
 import { LEAFIOmetamodel } from "../metamodel.js";
 //import { processLEAFNodeLogic } from './breezyforest';
@@ -905,8 +905,8 @@ const driveDataflowByCtrlflow = (
       ? zip(inflow_ctrl$obj._stream, inflow_data$)
       : inflow_ctrl$obj._stream.pipe(withLatestFrom(inflow_data$));
 
-  const _outflow_ctrl$ = inflow_ctrl_data$.pipe(
-    switchMap((_combined_in) => {
+  const bridge_pump$ = inflow_ctrl_data$.pipe(
+    map((_combined_in) => {
       if (["806e0a4b-badf-42a0-85af-5ad306385c58"].includes(context.refnode))
         runtimeLogger.debug("start debugging");
       if (data_inflow$objArr.length > 1) runtimeLogger.error("start debugging");
@@ -936,22 +936,97 @@ const driveDataflowByCtrlflow = (
       //return new BehaviorSubject(_combined_in);
       //await endof_leaflogic_probe;
       //return _new_ctrl_data;
-      return leaflogic_out$obj._control._stream;
+      return _new_ctrl_data;
     }),
-    //switchMap(_ctrl_relay$ => {
-    //    return _ctrl_relay$;
-    //}),
-    //map(_ctrl_in => {
-    //    if (context.refnode === "a9a46a08-110a-4c44-ac83-3caaf40623c5")
-    //        console.log("_ctrl_in to be registered in nodeflowinterface", context.refnode, _ctrl_in);
-    //    return _ctrl_in;
-    //}),
-    withLatestFrom(leaflogic_out$obj._control._stream),
-    withLatestFrom(leaflogic_out$obj._stream),
-    map((_combined_in) => {
-      return [_combined_in[0][1], _combined_in[1]];
+    share(),
+  );
+
+  const leaflogic_ctrl_data_pairs$ = merge(
+    leaflogic_out$obj._stream.pipe(
+      map((_data_out) => {
+        return { _eventType: "data", _data_out };
+      }),
+    ),
+    leaflogic_out$obj._control._stream.pipe(
+      map((_ctrl_out) => {
+        return { _eventType: "control", _ctrl_out };
+      }),
+    ),
+  ).pipe(
+    scan(
+      (_state, _event) => {
+        const _next_state = {
+          ..._state,
+          _pendingCtrlQueue: [..._state._pendingCtrlQueue],
+          _pair: undefined,
+        };
+
+        if (_event._eventType === "data") {
+          _next_state._latestData = _event._data_out;
+          _next_state._hasData = true;
+
+          if (_next_state._pendingCtrlQueue.length > 0) {
+            _next_state._pair = [_next_state._pendingCtrlQueue.shift(), _next_state._latestData];
+            if (_next_state._pendingCtrlQueue.length === 0) {
+              if (!_next_state._bootstrapped) {
+                _next_state._bootstrapped = true;
+              }
+            }
+          }
+
+          if (_next_state._pair !== undefined && _next_state._pendingCtrlQueue.length === 0) {
+            _next_state._ignoreNextControl = true;
+          }
+
+          return _next_state;
+        }
+
+        if (_next_state._hasData) {
+          if (_next_state._pendingCtrlQueue.length > 0) {
+            _next_state._pendingCtrlQueue.push(_event._ctrl_out);
+            return _next_state;
+          }
+
+          if (_next_state._ignoreNextControl) {
+            _next_state._ignoreNextControl = false;
+            _next_state._pendingCtrlQueue.push(_event._ctrl_out);
+          } else if (_next_state._pendingCtrlQueue.length > 0) {
+            _next_state._pair = [_next_state._pendingCtrlQueue.shift(), _next_state._latestData];
+          } else {
+            _next_state._pair = [_event._ctrl_out, _next_state._latestData];
+          }
+
+          if (_next_state._pair !== undefined) {
+            _next_state._bootstrapped = true;
+          }
+
+          return _next_state;
+        }
+
+        _next_state._pendingCtrlQueue.push(_event._ctrl_out);
+
+        return _next_state;
+      },
+      {
+        _hasData: false,
+        _latestData: undefined,
+        _pendingCtrlQueue: [],
+        _bootstrapped: false,
+        _ignoreNextControl: false,
+        _pair: undefined,
+      },
+    ),
+    map((_state) => {
+      return _state._pair;
     }),
-    //withLatestFrom(leaflogic_out$obj._stream),
+    filter((_pair) => _pair !== undefined),
+    share(),
+  );
+
+  const _outflow_ctrl$ = merge(
+    bridge_pump$.pipe(filter(() => false)),
+    leaflogic_ctrl_data_pairs$,
+  ).pipe(
     map((_combined_in) => {
       if (context.refnode === "a9a46a08-110a-4c44-ac83-3caaf40623c5")
         runtimeLogger.debug(
