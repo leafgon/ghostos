@@ -133,6 +133,54 @@ const _leafscreenio = {
 
       return (input$objArr, controlflow$obj) => {
         // identify function
+        const pendingScreenioWrites = [];
+        let pendingScreenioFlushTimer = undefined;
+
+        const resolveScreenioWriter = () => {
+          const masterSubsDir = lambdactrl.gos.leafio?.getMasterSubsDir?.();
+          const channel = masterSubsDir?.[channelname];
+          const writer = channel?.main;
+
+          if (typeof writer?.doWrite === "function") {
+            return writer;
+          }
+
+          return undefined;
+        };
+
+        const flushPendingScreenioWrites = () => {
+          const writer = resolveScreenioWriter();
+          if (!writer) return false;
+
+          while (pendingScreenioWrites.length > 0) {
+            const nextWriteEnvelope = pendingScreenioWrites.shift();
+            writer.doWrite(nextWriteEnvelope);
+          }
+
+          return true;
+        };
+
+        const schedulePendingScreenioFlush = () => {
+          if (pendingScreenioFlushTimer !== undefined || pendingScreenioWrites.length === 0) {
+            return;
+          }
+
+          pendingScreenioFlushTimer = setTimeout(() => {
+            pendingScreenioFlushTimer = undefined;
+            if (!flushPendingScreenioWrites()) {
+              schedulePendingScreenioFlush();
+            }
+          }, 1);
+        };
+
+        const queueScreenioWrite = (writeEnvelope) => {
+          pendingScreenioWrites.push(writeEnvelope);
+          if (pendingScreenioWrites.length > 64) {
+            pendingScreenioWrites.shift();
+          }
+          schedulePendingScreenioFlush();
+        };
+
         const runtimeExecution = resolveLeafScreenioRuntimeExecution({
           controlflowObj: controlflow$obj,
         });
@@ -178,12 +226,20 @@ const _leafscreenio = {
           //debounce(() => {
           console.log("screenio:", _payload);
           if (_payload !== undefined) {
-            lambdactrl.gos.leafio.getMasterSubsDir()[channelname].main.doWrite({
+            const writeEnvelope = {
               //"control": {"provenance": {"stateObjInstanceID": 'doineedthis', "dataOrigin": 'andthis'}},
               //"data": {graph_data: graph_data}
               control: {},
               data: _payload,
-            });
+            };
+
+            const writer = resolveScreenioWriter();
+            if (writer) {
+              flushPendingScreenioWrites();
+              writer.doWrite(writeEnvelope);
+            } else {
+              queueScreenioWrite(writeEnvelope);
+            }
           }
           //    },
           //    20

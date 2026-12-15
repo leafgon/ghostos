@@ -3,11 +3,27 @@ import { runtimeEtaTree, etaReduceDataflowComponent } from "./eta.js";
 import { init_gRuntimeLEAFlisp } from "./nodelogic/wizardry/leaflisp.js";
 import { doBottle } from "./nodelogic/datautils/bottling.js";
 
-const defaultLeafIO = {
-  getCurLEAFIOState: () => ({}),
-  getMasterSubsDir: () => ({}),
-  setNewLEAFIOState: () => true,
-  setLEAFIOCallback: () => {},
+const createDefaultLeafIO = () => {
+  const leafioState = {};
+  const defaultWriter = {
+    doWrite: () => {},
+  };
+  const masterSubsDir = {
+    appview: { main: defaultWriter },
+    osview: { main: defaultWriter },
+    osview2: { main: defaultWriter },
+  };
+
+  return {
+    elementioLUT: {},
+    getCurLEAFIOState: () => leafioState,
+    getMasterSubsDir: () => masterSubsDir,
+    setNewLEAFIOState: (nextState = {}) => {
+      Object.assign(leafioState, nextState || {});
+      return true;
+    },
+    setLEAFIOCallback: () => {},
+  };
 };
 
 const parseGraphJson = (graph) => {
@@ -40,9 +56,16 @@ const extractGraphNodes = (graph) => {
   throw new Error("reducedLEAFGraph requires graph JSON with a nodes array.");
 };
 
-const createDefaultLeafLakeIO = (nodes) => ({
+const createDefaultLeafLakeIO = ({ nodes, domain, appid }) => ({
   qm_methods: {
-    queryGraph: async () => ({ graph: { nodes } }),
+    queryGraph: async ({ _domain, _appid } = {}) => {
+      const isHostGraph = _domain === domain && _appid === appid;
+      return {
+        graph: {
+          nodes: isHostGraph ? nodes : [],
+        },
+      };
+    },
   },
 });
 
@@ -90,8 +113,8 @@ const reducedLEAFGraph = async (graph, options = {}) => {
     appid = "leafgraph",
     hostdomain = domain,
     hostappid = appid,
-    leafio = defaultLeafIO,
-    leaflakeio = createDefaultLeafLakeIO(nodes),
+    leafio = createDefaultLeafIO(),
+    leaflakeio = createDefaultLeafLakeIO({ nodes, domain, appid }),
     mnemosyne = { current: {} },
     hostEtaTree,
     contextuallambda = [],

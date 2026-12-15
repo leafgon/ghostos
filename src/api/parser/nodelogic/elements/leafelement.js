@@ -626,6 +626,12 @@ const _leafelement = {
         if ("elementio$" in _std_elements_props) {
           // make elementio$ handle of the current leafelement accessable from etaTree
           // currently leafelement of type prompt supports this feature.
+          if (
+            lambdactrl.gos.etaTree.leafio.elementioLUT === undefined ||
+            lambdactrl.gos.etaTree.leafio.elementioLUT === null
+          ) {
+            lambdactrl.gos.etaTree.leafio.elementioLUT = {};
+          }
           lambdactrl.gos.etaTree.leafio.elementioLUT[refnode] = _std_elements_props.elementio$;
         }
         const output$obj = driveDataflowByCtrlflow(
