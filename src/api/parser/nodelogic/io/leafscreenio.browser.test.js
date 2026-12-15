@@ -143,6 +143,64 @@ describe("leafscreenio runtime trigger policy", () => {
     ]);
   });
 
+  it("buffers first dataplane payload until screen writer becomes ready", async () => {
+    const doWrite = vi.fn();
+    let writerReady = false;
+
+    const lambdactrl = {
+      gos: {
+        etaTree: {
+          leafgraph: {
+            graph: {
+              dataflow: {
+                getNodeAttributes: () => ({
+                  leafnode: { data: { leaf: { logic: { type: "leafscreenio" } } } },
+                }),
+              },
+            },
+          },
+        },
+        leafio: {
+          getMasterSubsDir: () =>
+            writerReady
+              ? {
+                  appview: {
+                    main: { doWrite },
+                  },
+                }
+              : {},
+        },
+      },
+    };
+
+    const dataflowlogic = await _leafscreenio.dataflow(lambdactrl)({
+      refnode: "screen-node",
+      refnodedata: { leaf: { logic: { type: "leafscreenio", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$.pipe(map((value) => value)) }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    output$obj._control._stream.subscribe(() => {});
+    output$obj._stream.subscribe(() => {});
+
+    dataIn$.next(doBottle("screenio", { action: "click-a", topic: "hero" }));
+    vi.advanceTimersByTime(10);
+    expect(doWrite).not.toHaveBeenCalled();
+
+    writerReady = true;
+    vi.advanceTimersByTime(10);
+
+    expect(doWrite).toHaveBeenCalledTimes(1);
+    expect(doWrite.mock.calls[0][0].data).toEqual([{ action: "click-a", topic: "hero" }]);
+  });
+
   it("keeps legacy replay behavior when node:leafscreenio is not opted into policy mode", async () => {
     const doWrite = vi.fn();
     const dataflowlogic = await _leafscreenio.dataflow(createLambdaCtrl(doWrite))({

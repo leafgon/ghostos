@@ -140,6 +140,62 @@ const buildHtmlMainGraph = () => ({
   ],
 });
 
+const buildScreenioGraph = () => ({
+  nodes: [
+    {
+      uuid: "node-in",
+      out_edges: [
+        {
+          uuid: "edge-in-screen",
+          source: { uuid: "node-in" },
+          target: { uuid: "node-screen" },
+          data: toBase64Str({
+            leaf: { api: "breezyforest", logic: { type: "leafdataedge" } },
+          }),
+        },
+      ],
+      data: toBase64Str({
+        leaf: {
+          logic: { type: "leafinflowport", args: {} },
+          api: "breezyforest",
+          appdata: { position: { x: 0, y: 0 } },
+        },
+      }),
+    },
+    {
+      uuid: "node-screen",
+      out_edges: [
+        {
+          uuid: "edge-screen-out",
+          source: { uuid: "node-screen" },
+          target: { uuid: "node-out" },
+          data: toBase64Str({
+            leaf: { api: "breezyforest", logic: { type: "leafdataedge" } },
+          }),
+        },
+      ],
+      data: toBase64Str({
+        leaf: {
+          logic: { type: "leafscreenio", args: {} },
+          api: "breezyforest",
+          appdata: { position: { x: 50, y: 0 } },
+        },
+      }),
+    },
+    {
+      uuid: "node-out",
+      out_edges: [],
+      data: toBase64Str({
+        leaf: {
+          logic: { type: "leafoutflowport", args: {} },
+          api: "breezyforest",
+          appdata: { position: { x: 100, y: 0 } },
+        },
+      }),
+    },
+  ],
+});
+
 describe("LEAF graph runtime wrappers", () => {
   it("reduces LEAF graph JSON to an executable LEAF logic function", async () => {
     const graph = await loadTestbedGraph();
@@ -256,6 +312,22 @@ describe("LEAF graph runtime wrappers", () => {
           type: "html",
         },
       },
+    });
+  }, 15000);
+
+  it("provides default screen writer channels to avoid first-call screenio crashes", async () => {
+    const output = await executeLEAFGraph(
+      buildScreenioGraph(),
+      doBottle("screenio", { action: "click-a", topic: "hero" }),
+      {
+        domain: "breezyforest",
+        appid: "screen-probe",
+      },
+    );
+
+    expect(output).toMatchObject({
+      _bname: "screenio",
+      _content: "written",
     });
   }, 15000);
 
