@@ -134,13 +134,14 @@ describe("leafloopyspell forever runtime", () => {
     emit("one");
     emit("two", 700);
     emit("three", 700);
+    emit("four", 700);
 
-    expect(outputs).toEqual(["one", "two", "three"]);
+    expect(outputs).toEqual(["one", "two", "three", "four"]);
 
     vi.advanceTimersByTime(1200);
-    emit("four");
+    emit("five");
 
-    expect(outputs).toEqual(["one", "two", "three"]);
+    expect(outputs).toEqual(["one", "two", "three", "four"]);
   });
 
   it("keeps processing new data events after first control event in forever mode", async () => {

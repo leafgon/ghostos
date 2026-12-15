@@ -827,11 +827,12 @@ const _leafloopyspell = {
               if (is_loop_stopped || is_loop_terminated) return;
 
               if (loop_started_at_ms === undefined) {
-                loop_started_at_ms = Date.now();
                 idxcache = 0;
                 loopydata_cache = [];
                 latest_data_cache = undefined;
               }
+
+              loop_started_at_ms = Date.now();
 
               restartForeverTimeout();
 
