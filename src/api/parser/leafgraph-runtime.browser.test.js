@@ -430,4 +430,74 @@ describe("LEAF graph runtime wrappers", () => {
     expect(rawOutputs[0]).toMatchObject({ _bname: "screenio" });
     expect(rawOutputs[1]).toMatchObject({ _bname: "screenio" });
   }, 15000);
+
+  it("replays cold-start html elementio once runtime subscriptions are ready", async () => {
+    const wait = (ms) =>
+      new Promise((resolvePromise) => {
+        setTimeout(resolvePromise, ms);
+      });
+
+    const leafio = {
+      getCurLEAFIOState: () => ({}),
+      getMasterSubsDir: () => ({}),
+      setNewLEAFIOState: () => true,
+      setLEAFIOCallback: () => {},
+      elementioLUT: {},
+    };
+
+    const leaflogic = await reducedLEAFGraph(buildHtmlMainGraph(), {
+      domain: "breezyforest",
+      appid: "main-graph-probe",
+      leafio,
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = leaflogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {
+        featureFlags: {
+          enableTriggerPolicy: true,
+          defaultTriggerMode: "legacy",
+          dataTriggeredTargets: ["leafelement:html"],
+        },
+      },
+    });
+
+    const rawOutputs = [];
+    const pairedOutputs = [];
+    output$obj._stream.subscribe((value) => {
+      rawOutputs.push(value);
+    });
+    output$obj._control._stream
+      .pipe(
+        withLatestFrom(output$obj._stream),
+        map(([_ctrl, dataOut]) => dataOut),
+      )
+      .subscribe((value) => {
+        pairedOutputs.push(value);
+      });
+
+    leafio.elementioLUT["node-html"].next(doBottle("elementio", { action: "first-before-ready" }));
+
+    ctrlIn$.next({ _bname: "accio", _content: "ctrl_accio" });
+    dataIn$.next({ action: "render-first", topic: "hero" });
+    await wait(120);
+
+    ctrlIn$.next({ _bname: "accio", _content: "ctrl-only" });
+    await wait(60);
+
+    const coldStartElementioOutputs = rawOutputs.filter(
+      (value) => value?._bname === "elementio" && value?._content?.action === "first-before-ready",
+    );
+
+    expect(rawOutputs.length).toBeGreaterThanOrEqual(2);
+    expect(pairedOutputs.length).toBeGreaterThanOrEqual(2);
+    expect(rawOutputs[0]).toMatchObject({ _bname: "screenio" });
+    expect(coldStartElementioOutputs).toHaveLength(1);
+    expect(coldStartElementioOutputs[0]).toMatchObject({
+      _bname: "elementio",
+      _content: { action: "first-before-ready" },
+    });
+  }, 15000);
 });

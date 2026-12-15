@@ -35,7 +35,30 @@ const cachekeys = {
 const initElementInterface = (_stream_cache) => {
   const _outflow_data$ = new Subject();
   const elementioInput$ = new Subject();
+  const elementioIngress$ = new Subject();
   const template_parse_sync$ = new Subject();
+  const pendingElementioInputs = [];
+  let isElementioRuntimeReady = false;
+
+  const queueOrEmitElementio = (payload) => {
+    if (payload === undefined) return;
+    if (isElementioRuntimeReady) {
+      elementioInput$.next(payload);
+      return;
+    }
+    pendingElementioInputs.push(payload);
+  };
+
+  const flushPendingElementioInputs = () => {
+    if (!isElementioRuntimeReady || pendingElementioInputs.length === 0) return;
+    while (pendingElementioInputs.length > 0) {
+      elementioInput$.next(pendingElementioInputs.shift());
+    }
+  };
+
+  elementioIngress$.subscribe((payload) => {
+    queueOrEmitElementio(payload);
+  });
 
   const reduced_lambda_obj = _stream_cache[ElemCacheKeyLUT.LAMBDA_OBJ];
   //const uidefsgen = (('uidefs' in reduced_lambda_obj) && ('_default' in reduced_lambda_obj.uidefs)) ? reduced_lambda_obj.uidefs._default : undefined;
@@ -236,6 +259,13 @@ const initElementInterface = (_stream_cache) => {
       //withLatestFrom(template$obj._stream),
       withLatestFrom(...input$objArr.map((_input$obj) => _input$obj._stream)),
       switchMap((_combined_in) => {
+        if (!isElementioRuntimeReady) {
+          isElementioRuntimeReady = true;
+          setTimeout(() => {
+            flushPendingElementioInputs();
+          }, 1);
+        }
+
         const relay_ctrl$ = new BehaviorSubject(_combined_in[0]);
         const relay_data$ = new BehaviorSubject(_combined_in[1]);
         return _stream_cache[ElemCacheKeyLUT.html.TEMPLATE]
@@ -268,7 +298,7 @@ const initElementInterface = (_stream_cache) => {
                   //etaTree: lambdactrl.gos.etaTree,
                   innerhtml: processed_html, //Array.isArray(data_in) ? data_in : [data_in],
                   callback: (iframe_msg) => {
-                    elementioInput$.next(doBottle("elementio", iframe_msg));
+                    elementioIngress$.next(doBottle("elementio", iframe_msg));
                   },
                   //margin: marginval ? marginval[0] : 1,
                   //fieldwidth: fieldwidthval ? fieldwidthval[0] : '25ch',
@@ -309,7 +339,7 @@ const initElementInterface = (_stream_cache) => {
   };
 
   return {
-    elementio$: elementioInput$,
+    elementio$: elementioIngress$,
     leaflogic: _leaflogic,
     datalogic: {
       pre: _datalogic_pre,
