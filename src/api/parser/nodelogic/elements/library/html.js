@@ -1,5 +1,5 @@
 import { Subject, BehaviorSubject, combineLatest, firstValueFrom, of, merge } from "rxjs";
-import { switchMap, map, withLatestFrom, filter } from "rxjs/operators";
+import { switchMap, map, withLatestFrom, filter, take } from "rxjs/operators";
 import Handlebars from "handlebars";
 import { Buffer } from "buffer";
 
@@ -268,12 +268,15 @@ const initElementInterface = (_stream_cache) => {
 
         const relay_ctrl$ = new BehaviorSubject(_combined_in[0]);
         const relay_data$ = new BehaviorSubject(_combined_in[1]);
-        return _stream_cache[ElemCacheKeyLUT.html.TEMPLATE]
-          ? combineLatest(relay_ctrl$, merge(relay_data$, elementioInput$))
+        const relay_input$ = merge(relay_data$, elementioInput$);
+        const template_ready$ = _stream_cache[ElemCacheKeyLUT.html.TEMPLATE]
+          ? of(true)
           : template_parse_sync$.pipe(
-              withLatestFrom(relay_ctrl$, merge(relay_data$, elementioInput$)),
-              map((_parse_synced_in) => [_parse_synced_in[1], _parse_synced_in[2]]),
+              take(1),
+              map(() => true),
             );
+
+        return template_ready$.pipe(switchMap(() => combineLatest(relay_ctrl$, relay_input$)));
       }),
       map((_combined_in) => {
         const _template_fn = _stream_cache[ElemCacheKeyLUT.html.TEMPLATE];
