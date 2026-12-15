@@ -11,6 +11,11 @@ MATCHES="$(rg -n -S "$PATTERN" . \
   --glob '!.git/**' \
   --glob '!node_modules/**' \
   --glob '!.codex-worktrees/**' \
+  --glob '!.worktrees/**' \
+  --glob '!.worktrees*/**' \
+  --glob '!.tmp/**' \
+  --glob '!.tmp*/**' \
+  --glob '!tmp/**' \
   --glob '!scripts/scan-secrets.sh' \
   --glob '!lib/**' \
   --glob '!tests/**' \
