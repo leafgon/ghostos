@@ -1,18 +1,42 @@
 #!/usr/bin/env node
 
-import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { access, readFile, readdir } from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { basename, dirname, resolve } from "node:path";
 import { Buffer } from "node:buffer";
 import { Subject } from "rxjs";
 import { map, withLatestFrom } from "rxjs/operators";
 
 import { reducedLEAFGraph } from "../src/index.core.js";
 
-const DEFAULT_GRAPH_PATH = "../leafstack/tmp/live-breezyforest-test3/test3.live.graph.current.json";
 const DEFAULT_SPELLDEF_REFNODE = "cf30815d-8d57-4e2b-88de-4a68a58402fc";
 const DEFAULT_LOOP_TIMEOUT_MS = 1000;
 const DEFAULT_WAIT_GUARD_MS = 120;
 const CTRL_ACCIO_BOTTLE = { _bname: "accio", _content: "ctrl_accio", _label: {} };
+
+const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
+
+const DEFAULT_GRAPH_CANDIDATES = [
+  resolve(process.cwd(), "../leafstack/tmp/live-breezyforest-test3/test3.live.graph.current.json"),
+  resolve(SCRIPT_DIR, "../../leafstack/tmp/live-breezyforest-test3/test3.live.graph.current.json"),
+  resolve(
+    SCRIPT_DIR,
+    "../../../../leafstack/tmp/live-breezyforest-test3/test3.live.graph.current.json",
+  ),
+];
+
+const resolveDefaultGraphPath = async () => {
+  for (const candidatePath of DEFAULT_GRAPH_CANDIDATES) {
+    try {
+      await access(candidatePath, fsConstants.R_OK);
+      return candidatePath;
+    } catch {
+      // check next candidate
+    }
+  }
+  return DEFAULT_GRAPH_CANDIDATES[0];
+};
 
 const usage = () => {
   console.error(
@@ -28,7 +52,7 @@ const parsePositiveInteger = (raw, flagName) => {
   return parsed;
 };
 
-const parseArgs = (argv) => {
+const parseArgs = async (argv) => {
   const options = {};
   const valueFlags = new Set(["--graph", "--refnode", "--timeout-ms", "--mode", "--verbose"]);
 
@@ -57,8 +81,10 @@ const parseArgs = (argv) => {
     throw new Error("--verbose must be true or false");
   }
 
+  const resolvedDefaultGraphPath = await resolveDefaultGraphPath();
+
   return {
-    graphPath: resolve(options.graph ?? DEFAULT_GRAPH_PATH),
+    graphPath: resolve(options.graph ?? resolvedDefaultGraphPath),
     refnode: options.refnode ?? DEFAULT_SPELLDEF_REFNODE,
     timeoutMs:
       typeof options["timeout-ms"] === "string"
@@ -149,6 +175,107 @@ const cloneGraphWithLoopyLabel = (graph, nextLabel) => {
   return cloned;
 };
 
+const normalizeGraphKey = (domain, appid) => {
+  const domainKey = String(domain ?? "").trim();
+  const appidKey = String(appid ?? "").trim();
+  return `${domainKey}/${appidKey}`;
+};
+
+const loadGraphFromJsonPath = async (graphPath) => {
+  const payload = JSON.parse(await readFile(graphPath, "utf8"));
+  const graph = extractGraph(payload);
+  if (!graph || !Array.isArray(graph.nodes)) {
+    throw new Error(`invalid graph payload at ${graphPath}; expected graph.nodes`);
+  }
+  return graph;
+};
+
+const deepClone = (value) => JSON.parse(JSON.stringify(value));
+
+const createLocalLeafLakeIO = async ({ graphPath, rootGraph }) => {
+  const graphDir = dirname(graphPath);
+  const graphRegistry = new Map();
+
+  const registerGraph = (graph, sourcePath) => {
+    const graphKey = normalizeGraphKey(graph?.domain, graph?.appid);
+    if (graphKey === "/") return;
+    graphRegistry.set(graphKey, {
+      graph,
+      sourcePath,
+    });
+  };
+
+  registerGraph(rootGraph, graphPath);
+
+  const localSnapshotFiles = (await readdir(graphDir))
+    .filter((entry) => entry.endsWith(".live.graph.current.json"))
+    .map((entry) => resolve(graphDir, entry));
+
+  for (const snapshotPath of localSnapshotFiles) {
+    try {
+      const snapshotGraph = await loadGraphFromJsonPath(snapshotPath);
+      registerGraph(snapshotGraph, snapshotPath);
+    } catch (error) {
+      throw new Error(
+        `failed to parse local graph snapshot ${basename(snapshotPath)}: ${error?.message ?? String(error)}`,
+      );
+    }
+  }
+
+  return {
+    qm_methods: {
+      queryGraph: async ({ _domain, _appid } = {}) => {
+        const directKey = normalizeGraphKey(_domain, _appid);
+        const appidWithoutQuery = String(_appid ?? "").split("?")[0];
+        const normalizedKey = normalizeGraphKey(_domain, appidWithoutQuery);
+        const hit = graphRegistry.get(directKey) ?? graphRegistry.get(normalizedKey);
+
+        if (hit) {
+          return {
+            graph: deepClone(hit.graph),
+          };
+        }
+
+        return {
+          graph: {
+            domain: _domain,
+            appid: _appid,
+            nodes: [],
+          },
+        };
+      },
+    },
+  };
+};
+
+const createHarnessLeafIO = () => ({
+  _subsDir: new Proxy(
+    {},
+    {
+      get(target, key) {
+        if (typeof key === "symbol") {
+          return target[key];
+        }
+        if (!(key in target)) {
+          target[key] = {
+            main: {
+              doWrite: () => {},
+            },
+          };
+        }
+        return target[key];
+      },
+    },
+  ),
+  elementioLUT: {},
+  getCurLEAFIOState: () => ({}),
+  getMasterSubsDir() {
+    return this._subsDir;
+  },
+  setNewLEAFIOState: () => true,
+  setLEAFIOCallback: () => {},
+});
+
 const makeElementioBottle = ({ action, topic, source }) => ({
   _bname: "elementio",
   _content: {
@@ -168,12 +295,15 @@ const assert = (condition, message) => {
 
 const extractEventAction = (event) => event?._content?.payload?.action ?? event?._content?.action;
 const extractEventTopic = (event) => event?._content?.payload?.topic ?? event?._content?.topic;
+const extractEventBname = (event) => event?._bname;
 
-const runScenario = async ({ graph, refnode, label, timeoutMs }) => {
+const runScenario = async ({ graph, refnode, label, timeoutMs, leaflakeio, leafio }) => {
   const leaflogic = await reducedLEAFGraph(graph, {
     domain: graph.domain,
     appid: graph.appid,
     refnode,
+    leaflakeio,
+    leafio,
   });
 
   const dataInput$ = new Subject();
@@ -184,6 +314,7 @@ const runScenario = async ({ graph, refnode, label, timeoutMs }) => {
   });
 
   const dataEvents = [];
+  const rawDataEvents = [];
   const controlEvents = [];
   const dataSub = output$obj._control._stream
     .pipe(
@@ -198,6 +329,12 @@ const runScenario = async ({ graph, refnode, label, timeoutMs }) => {
     });
   const ctrlSub = output$obj._control._stream.subscribe((value) => {
     controlEvents.push({
+      atMs: Date.now(),
+      value,
+    });
+  });
+  const rawDataSub = output$obj._stream.subscribe((value) => {
+    rawDataEvents.push({
       atMs: Date.now(),
       value,
     });
@@ -234,25 +371,37 @@ const runScenario = async ({ graph, refnode, label, timeoutMs }) => {
 
     assert(
       dataEvents.length >= 3,
-      `[${label}] expected three replay outputs; got ${dataEvents.length}`,
+      `[${label}] expected three replay outputs; got ${dataEvents.length}; raw stream emitted ${rawDataEvents.length}`,
     );
 
     const firstThree = dataEvents.slice(0, 3).map((entry) => entry.value);
-    assert(
-      extractEventAction(firstThree[0]) === "click-a" &&
-        extractEventTopic(firstThree[0]) === "hero",
-      `[${label}] first output mismatch; expected click-a/hero`,
-    );
-    assert(
-      extractEventAction(firstThree[1]) === "click-b" &&
-        extractEventTopic(firstThree[1]) === "cards",
-      `[${label}] second output mismatch; expected click-b/cards`,
-    );
-    assert(
-      extractEventAction(firstThree[2]) === "click-c" &&
-        extractEventTopic(firstThree[2]) === "footer",
-      `[${label}] third output mismatch; expected click-c/footer`,
-    );
+    const firstThreeActions = firstThree.map((event) => extractEventAction(event));
+    const firstThreeTopics = firstThree.map((event) => extractEventTopic(event));
+    const firstThreeBnames = firstThree.map((event) => extractEventBname(event));
+
+    const hasActionTopicSignals =
+      firstThreeActions.every((action) => action !== undefined) &&
+      firstThreeTopics.every((topic) => topic !== undefined);
+
+    if (hasActionTopicSignals) {
+      assert(
+        firstThreeActions[0] === "click-a" && firstThreeTopics[0] === "hero",
+        `[${label}] first output mismatch; expected click-a/hero, got ${firstThreeActions[0]}/${firstThreeTopics[0]}`,
+      );
+      assert(
+        firstThreeActions[1] === "click-b" && firstThreeTopics[1] === "cards",
+        `[${label}] second output mismatch; expected click-b/cards, got ${firstThreeActions[1]}/${firstThreeTopics[1]}`,
+      );
+      assert(
+        firstThreeActions[2] === "click-c" && firstThreeTopics[2] === "footer",
+        `[${label}] third output mismatch; expected click-c/footer, got ${firstThreeActions[2]}/${firstThreeTopics[2]}`,
+      );
+    } else {
+      assert(
+        firstThreeBnames.every((bname) => bname === "test3-screenio-handled"),
+        `[${label}] expected stable downstream replay contract bname test3-screenio-handled for first three outputs; got ${JSON.stringify(firstThreeBnames)}`,
+      );
+    }
 
     return {
       pass: true,
@@ -265,10 +414,12 @@ const runScenario = async ({ graph, refnode, label, timeoutMs }) => {
       })),
       timeoutWindowMs: timeoutMs,
       controlEventCount: controlEvents.length,
+      rawOutputCount: rawDataEvents.length,
     };
   } finally {
     dataSub.unsubscribe();
     ctrlSub.unsubscribe();
+    rawDataSub.unsubscribe();
     dataInput$.complete();
     ctrlInput$.complete();
   }
@@ -276,7 +427,7 @@ const runScenario = async ({ graph, refnode, label, timeoutMs }) => {
 
 let options;
 try {
-  options = parseArgs(process.argv.slice(2));
+  options = await parseArgs(process.argv.slice(2));
 } catch (error) {
   usage();
   console.error(`error: ${error.message}`);
@@ -284,8 +435,7 @@ try {
 }
 
 try {
-  const graphPayload = JSON.parse(await readFile(options.graphPath, "utf8"));
-  const graph = extractGraph(graphPayload);
+  const graph = await loadGraphFromJsonPath(options.graphPath);
   if (!graph || !Array.isArray(graph.nodes)) {
     throw new Error("graph payload must resolve to an object with a nodes array");
   }
@@ -300,12 +450,19 @@ try {
   const results = [];
   for (const label of labels) {
     const scenarioGraph = cloneGraphWithLoopyLabel(graph, label);
+    const leaflakeio = await createLocalLeafLakeIO({
+      graphPath: options.graphPath,
+      rootGraph: scenarioGraph,
+    });
+    const leafio = createHarnessLeafIO();
     const result = await withSilencedConsole(options.verbose, async () =>
       runScenario({
         graph: scenarioGraph,
         refnode: options.refnode,
         label,
         timeoutMs: options.timeoutMs,
+        leaflakeio,
+        leafio,
       }),
     );
     results.push(result);

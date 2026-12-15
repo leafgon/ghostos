@@ -242,7 +242,7 @@ const initElementInterface = (_stream_cache) => {
           ? combineLatest(relay_ctrl$, merge(relay_data$, elementioInput$))
           : template_parse_sync$.pipe(
               withLatestFrom(relay_ctrl$, merge(relay_data$, elementioInput$)),
-              map((_parse_synced_in) => _parse_synced_in[1]),
+              map((_parse_synced_in) => [_parse_synced_in[1], _parse_synced_in[2]]),
             );
       }),
       map((_combined_in) => {
