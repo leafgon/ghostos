@@ -903,7 +903,60 @@ const driveDataflowByCtrlflow = (
   const inflow_ctrl_data$ =
     data_inflow$objArr.length > 1
       ? zip(inflow_ctrl$obj._stream, inflow_data$)
-      : inflow_ctrl$obj._stream.pipe(withLatestFrom(inflow_data$));
+      : merge(
+          inflow_ctrl$obj._stream.pipe(
+            map((_ctrl_in) => {
+              return { _eventType: "control", _ctrl_in };
+            }),
+          ),
+          inflow_data$.pipe(
+            map((_data_in) => {
+              return { _eventType: "data", _data_in };
+            }),
+          ),
+        ).pipe(
+          scan(
+            (_state, _event) => {
+              const _next_state = {
+                ..._state,
+                _pair: undefined,
+              };
+
+              if (_event._eventType === "control") {
+                if (_next_state._hasData) {
+                  _next_state._pair = [_event._ctrl_in, _next_state._latestData];
+                  _next_state._bootstrapped = true;
+                  _next_state._pendingCtrl = undefined;
+                } else {
+                  _next_state._pendingCtrl = _event._ctrl_in;
+                }
+                return _next_state;
+              }
+
+              _next_state._latestData = _event._data_in;
+              _next_state._hasData = true;
+              if (!_next_state._bootstrapped && _next_state._pendingCtrl !== undefined) {
+                _next_state._pair = [_next_state._pendingCtrl, _next_state._latestData];
+                _next_state._pendingCtrl = undefined;
+                _next_state._bootstrapped = true;
+              }
+
+              return _next_state;
+            },
+            {
+              _hasData: false,
+              _latestData: undefined,
+              _pendingCtrl: undefined,
+              _bootstrapped: false,
+              _pair: undefined,
+            },
+          ),
+          map((_state) => {
+            return _state._pair;
+          }),
+          filter((_pair) => _pair !== undefined),
+          share(),
+        );
 
   const bridge_pump$ = inflow_ctrl_data$.pipe(
     map((_combined_in) => {

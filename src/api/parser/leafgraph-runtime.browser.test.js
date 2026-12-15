@@ -4,6 +4,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Buffer } from "buffer";
 import { Subject } from "rxjs";
+import { map, withLatestFrom } from "rxjs/operators";
 
 import { executeLEAFGraph, reducedLEAFGraph } from "../../index.core.js";
 import { executeLEAFLogic } from "./leaf.js";
@@ -304,4 +305,57 @@ describe("LEAF graph runtime wrappers", () => {
     expect(first).toEqual({ echoed: { hello: "first" } });
     expect(second).toEqual({ echoed: { hello: "second" } });
   }, 5000);
+
+  it("emits first and second outputs for leafelement:html when control arrives before data", async () => {
+    const wait = (ms) =>
+      new Promise((resolvePromise) => {
+        setTimeout(resolvePromise, ms);
+      });
+
+    const leaflogic = await reducedLEAFGraph(buildHtmlMainGraph(), {
+      domain: "breezyforest",
+      appid: "main-graph-probe",
+      leafio: {
+        getCurLEAFIOState: () => ({}),
+        getMasterSubsDir: () => ({}),
+        setNewLEAFIOState: () => true,
+        setLEAFIOCallback: () => {},
+        elementioLUT: {},
+      },
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = leaflogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const pairedOutputs = [];
+    const rawOutputs = [];
+    output$obj._control._stream
+      .pipe(
+        withLatestFrom(output$obj._stream),
+        map(([_ctrl, dataOut]) => dataOut),
+      )
+      .subscribe((value) => {
+        pairedOutputs.push(value);
+      });
+    output$obj._stream.subscribe((value) => {
+      rawOutputs.push(value);
+    });
+
+    ctrlIn$.next({ _bname: "accio", _content: "ctrl_accio" });
+    dataIn$.next({ action: "first", topic: "hero" });
+    await wait(120);
+
+    dataIn$.next({ action: "second", topic: "cards" });
+    ctrlIn$.next({ _bname: "accio", _content: "ctrl_accio" });
+    await wait(120);
+
+    expect(rawOutputs).toHaveLength(2);
+    expect(pairedOutputs).toHaveLength(2);
+    expect(rawOutputs[0]).toMatchObject({ _bname: "screenio" });
+    expect(rawOutputs[1]).toMatchObject({ _bname: "screenio" });
+  }, 15000);
 });

@@ -1,9 +1,11 @@
 # GhostOS Runtime ADR — `leafspell` First-Input Resolution Challenge
 
 - Date: 2026-12-14
-- Status: Active (containment fix shipped, architectural follow-up required)
+- Last updated: 2026-12-15
+- Status: Active (containment fix shipped; tracked under full conversion ADR)
 - Owner: GhostOS runtime maintainers
 - Related scope: Gate #4 runtime migration stability (`node:leafspell`, generic runtime spell path)
+- Related ADR: `docs/runtime-migration/ghostos-runtime-data-triggered-migration-2026-12-13.md`
 
 ## Context
 
@@ -70,7 +72,7 @@ This limits blast radius while addressing the first-input drop symptom.
 
 ## Follow-up plan
 
-Track and implement architectural hardening in a dedicated follow-up issue/ADR slice:
+Track and implement architectural hardening under the full conversion ADR:
 
 1. Introduce explicit runtime spell lifecycle state (`loading`, `ready`, `failed`).
 2. Queue bounded first input until resolution settles.
