@@ -46,7 +46,7 @@ export function driveDataflowByCtrlflow(inflow_ctrl$obj: any, data_inflow$objArr
 }): {
     _stream: import("rxjs").Observable<any>;
     _control: {
-        _stream: any;
+        _stream: import("rxjs").Observable<any>;
         _config: any;
     };
 };
@@ -59,7 +59,7 @@ export function driveNodeExecution(inflow_ctrl$obj: any, data_inflow$objArr: any
 }): {
     _stream: import("rxjs").Observable<any>;
     _control: {
-        _stream: any;
+        _stream: import("rxjs").Observable<any>;
         _config: any;
     };
 };

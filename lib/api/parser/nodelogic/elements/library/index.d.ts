@@ -7,7 +7,7 @@ export const LEAFELEMENT_ADAPTER_REGISTRY: Readonly<{
                 _label: {};
             }>;
             _control: {
-                _stream: any;
+                _stream: import("rxjs").Observable<any>;
             };
         };
         datalogic: {

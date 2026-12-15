@@ -407,7 +407,7 @@ const _leafspell = {
           if (spell_lambda_obj && spellname in spell_lambda_obj) {
             _spelldef = spell_lambda_obj[spellname];
           }
-          if (!_spelldef && Array.isArray(nodelambda) && nodelambda.length > 0) {
+          if (!_spelldef) {
             await refreshSpellLambdaContext();
             if (spell_lambda_obj && spellname in spell_lambda_obj) {
               _spelldef = spell_lambda_obj[spellname];
@@ -937,11 +937,22 @@ const _leafspell = {
           const outer_relay_ctrl$ = new Subject(); //BehaviorSubject(_combined_in[1][0]);
           let spell_subscription = undefined;
           let spell_subscription_setup_prom = undefined;
+          let spell_subscription_retry_timer = undefined;
           const pending_runtime_inputs = [];
           let runtime_spell_resolution_retry_backoff_until_ms = 0;
+          let pending_runtime_inputs_first_seen_at_ms = 0;
 
           const queuePendingRuntimeInput = (pendingRuntimeInput) => {
+            if (pending_runtime_inputs.length === 0) {
+              pending_runtime_inputs_first_seen_at_ms = Date.now();
+            }
             pending_runtime_inputs.push(pendingRuntimeInput);
+          };
+
+          const clearPendingRuntimeInputTracking = () => {
+            if (pending_runtime_inputs.length === 0) {
+              pending_runtime_inputs_first_seen_at_ms = 0;
+            }
           };
 
           const flushPendingRuntimeInputs = () => {
@@ -950,6 +961,7 @@ const _leafspell = {
               relay_data$.next(nextPendingRuntimeInput.emittedInput);
               relay_ctrl$.next(nextPendingRuntimeInput.combinedIn[0]);
             }
+            clearPendingRuntimeInputTracking();
           };
 
           const failOpenPendingRuntimeInputs = ({ reason, error } = {}) => {
@@ -970,6 +982,55 @@ const _leafspell = {
                 }),
               );
             }
+            clearPendingRuntimeInputTracking();
+          };
+
+          const hasPendingRuntimeResolutionTimedOut = () => {
+            if (pending_runtime_inputs_first_seen_at_ms === 0) return false;
+            return (
+              Date.now() - pending_runtime_inputs_first_seen_at_ms >= SPELL_RESOLUTION_TIMEOUT_MS
+            );
+          };
+
+          const clearSpellSetupRetryTimer = () => {
+            if (spell_subscription_retry_timer !== undefined) {
+              clearTimeout(spell_subscription_retry_timer);
+              spell_subscription_retry_timer = undefined;
+            }
+          };
+
+          const scheduleSpellSubscriptionSetupRetry = (setupRuntimeSpellSubscription) => {
+            if (
+              spell_subscription !== undefined ||
+              spell_subscription_setup_prom !== undefined ||
+              pending_runtime_inputs.length === 0
+            ) {
+              return;
+            }
+
+            if (hasPendingRuntimeResolutionTimedOut()) {
+              failOpenPendingRuntimeInputs({ reason: "runtime_spell_unresolved" });
+              return;
+            }
+
+            if (spell_subscription_retry_timer !== undefined) {
+              return;
+            }
+
+            const retryDelayMs = Math.max(
+              1,
+              runtime_spell_resolution_retry_backoff_until_ms - Date.now(),
+            );
+            spell_subscription_retry_timer = setTimeout(() => {
+              spell_subscription_retry_timer = undefined;
+              if (
+                spell_subscription === undefined &&
+                spell_subscription_setup_prom === undefined &&
+                pending_runtime_inputs.length > 0
+              ) {
+                setupRuntimeSpellSubscription();
+              }
+            }, retryDelayMs);
           };
 
           const inflow_data$ =
@@ -1008,25 +1069,6 @@ const _leafspell = {
                   ["leafspelldef", "leaflabel"].includes(refnodedata?.leaf?.logic?.type)
                 ) // sanity check
                 {
-                  if (Date.now() < runtime_spell_resolution_retry_backoff_until_ms) {
-                    setTimeout(() => {
-                      spell_output_relay$.next(
-                        toGenericSpellFallbackTuple({
-                          combinedIn: _combined_in,
-                          spellname,
-                          refnode,
-                          reason: "runtime_spell_unresolved",
-                          triggerInput: _data_in,
-                          emittedInput: spell_input,
-                          runtimeSpellname: refnodedata?.leaf?.logic?.args?.spellname,
-                          runtimeRefnode: spell_nodeuuid,
-                          metadata: genericSpellFallbackMetadata,
-                        }),
-                      );
-                    }, 1);
-                    return spell_output_relay$;
-                  }
-
                   const runtime_spellname = refnodedata.leaf.logic.args.spellname;
                   const pendingRuntimeInput = {
                     combinedIn: _combined_in,
@@ -1054,64 +1096,95 @@ const _leafspell = {
                     return resolvedSpell;
                   };
 
-                  if (spell_subscription === undefined) {
-                    queuePendingRuntimeInput(pendingRuntimeInput);
+                  const setupRuntimeSpellSubscription = () => {
+                    if (
+                      spell_subscription !== undefined ||
+                      spell_subscription_setup_prom !== undefined
+                    ) {
+                      return;
+                    }
 
-                    if (spell_subscription_setup_prom === undefined) {
-                      spellprom = resolveRuntimeSpellDefinition();
-                      console.log("spell stream: subscribing runtime spell, ", runtime_spellname);
+                    clearSpellSetupRetryTimer();
+                    spellprom = resolveRuntimeSpellDefinition();
+                    console.log("spell stream: subscribing runtime spell, ", runtime_spellname);
 
-                      spell_subscription_setup_prom = _executeSpell(
-                        spellprom,
-                        relay_ctrl$,
-                        relay_data$,
-                        resolveRuntimeSpellDefinition,
-                      )
-                        .then((spell_output$) => {
-                          if (spell_output$ === undefined) {
-                            runtime_spell_resolution_retry_backoff_until_ms =
-                              Date.now() + SPELL_RESOLUTION_RETRY_BACKOFF_MS;
+                    spell_subscription_setup_prom = _executeSpell(
+                      spellprom,
+                      relay_ctrl$,
+                      relay_data$,
+                      resolveRuntimeSpellDefinition,
+                    )
+                      .then((spell_output$) => {
+                        if (spell_output$ === undefined) {
+                          runtime_spell_resolution_retry_backoff_until_ms =
+                            Date.now() + SPELL_RESOLUTION_RETRY_BACKOFF_MS;
+                          if (hasPendingRuntimeResolutionTimedOut()) {
                             failOpenPendingRuntimeInputs({ reason: "runtime_spell_unresolved" });
                           } else {
-                            runtime_spell_resolution_retry_backoff_until_ms = 0;
-                            spell_subscription = spell_output$.subscribe({
-                              next: (_next_out) => {
-                                console.log(`leafspell ${spellname} output: ${_next_out}`);
-                                spell_output_relay$.next(_next_out);
-                              },
-                              error: (emsg) => {
-                                console.error(
-                                  `leafspell ${spellname} had an error in the subscription stream: ${emsg}`,
-                                );
-                                spell_subscription = undefined;
+                            scheduleSpellSubscriptionSetupRetry(setupRuntimeSpellSubscription);
+                          }
+                        } else {
+                          runtime_spell_resolution_retry_backoff_until_ms = 0;
+                          spell_subscription = spell_output$.subscribe({
+                            next: (_next_out) => {
+                              console.log(`leafspell ${spellname} output: ${_next_out}`);
+                              spell_output_relay$.next(_next_out);
+                            },
+                            error: (emsg) => {
+                              console.error(
+                                `leafspell ${spellname} had an error in the subscription stream: ${emsg}`,
+                              );
+                              spell_subscription = undefined;
+                              if (hasPendingRuntimeResolutionTimedOut()) {
                                 failOpenPendingRuntimeInputs({
                                   reason: "runtime_spell_stream_error",
                                   error: emsg,
                                 });
-                              },
-                              complete: () => {
-                                console.log(`leafspell ${spellname} subscription completed.`);
-                                spell_subscription = undefined;
-                              },
-                            });
-                            setTimeout(() => {
-                              flushPendingRuntimeInputs();
-                            }, 1);
-                          }
-                        })
-                        .catch((error) => {
-                          console.error(`leafspell ${spellname} execution failed:`, error);
-                          runtime_spell_resolution_retry_backoff_until_ms =
-                            Date.now() + SPELL_RESOLUTION_RETRY_BACKOFF_MS;
-                          spell_subscription = undefined;
+                              } else {
+                                runtime_spell_resolution_retry_backoff_until_ms =
+                                  Date.now() + SPELL_RESOLUTION_RETRY_BACKOFF_MS;
+                                scheduleSpellSubscriptionSetupRetry(setupRuntimeSpellSubscription);
+                              }
+                            },
+                            complete: () => {
+                              console.log(`leafspell ${spellname} subscription completed.`);
+                              spell_subscription = undefined;
+                            },
+                          });
+                          setTimeout(() => {
+                            flushPendingRuntimeInputs();
+                          }, 1);
+                        }
+                      })
+                      .catch((error) => {
+                        console.error(`leafspell ${spellname} execution failed:`, error);
+                        runtime_spell_resolution_retry_backoff_until_ms =
+                          Date.now() + SPELL_RESOLUTION_RETRY_BACKOFF_MS;
+                        spell_subscription = undefined;
+                        if (hasPendingRuntimeResolutionTimedOut()) {
                           failOpenPendingRuntimeInputs({
                             reason: "runtime_spell_execution_error",
                             error,
                           });
-                        })
-                        .finally(() => {
-                          spell_subscription_setup_prom = undefined;
-                        });
+                        } else {
+                          scheduleSpellSubscriptionSetupRetry(setupRuntimeSpellSubscription);
+                        }
+                      })
+                      .finally(() => {
+                        spell_subscription_setup_prom = undefined;
+                        if (spell_subscription === undefined && pending_runtime_inputs.length > 0) {
+                          scheduleSpellSubscriptionSetupRetry(setupRuntimeSpellSubscription);
+                        }
+                      });
+                  };
+
+                  if (spell_subscription === undefined) {
+                    queuePendingRuntimeInput(pendingRuntimeInput);
+
+                    if (Date.now() < runtime_spell_resolution_retry_backoff_until_ms) {
+                      scheduleSpellSubscriptionSetupRetry(setupRuntimeSpellSubscription);
+                    } else {
+                      setupRuntimeSpellSubscription();
                     }
                   } else {
                     setTimeout(() => {
@@ -1159,6 +1232,7 @@ const _leafspell = {
             }),
             finalize(() => {
               console.log("spell stream: finalizing spell, ", spellname);
+              clearSpellSetupRetryTimer();
               if (spell_subscription !== undefined) {
                 console.log("spell stream: unsubscribing spell, ", spellname);
                 spell_subscription.unsubscribe();
