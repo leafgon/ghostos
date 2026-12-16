@@ -771,9 +771,7 @@ const _leafloopyspell = {
                 const ctrlSignal = getCurrentCtrlSignal();
                 latest_data_cache = [ctrlSignal, _data_out];
                 relay_data_out$.next(_data_out);
-                if (isPolicyDataTriggeredMode) {
-                  relay_ctrl_out$.next(ctrlSignal);
-                }
+                relay_ctrl_out$.next(ctrlSignal);
 
                 await_data_input$.next(_data_out);
                 await_ctrl_input$.next(ctrlSignal);
@@ -812,9 +810,6 @@ const _leafloopyspell = {
             .subscribe({
               next: (_ctrl_in) => {
                 ctrl_in_cache = _ctrl_in;
-                if (!isPolicyDataTriggeredMode) {
-                  relay_ctrl_out$.next(_ctrl_in);
-                }
               },
               error: (_error) => {
                 console.error("leafloopyspell in await mode had a control input error: ", _error);
@@ -839,9 +834,6 @@ const _leafloopyspell = {
               const ctrlSignal = getCurrentCtrlSignal();
               loopymetadata$.next(_data_in);
               loopymetactrl$.next(ctrlSignal);
-              if (!isPolicyDataTriggeredMode) {
-                relay_ctrl_out$.next(ctrlSignal);
-              }
             },
             error: (_error) => {
               console.error("leafloopyspell in await mode had a data input error: ", _error);
