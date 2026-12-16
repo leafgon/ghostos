@@ -40,6 +40,13 @@ const makeAwaitFalseLeafLogic = () => (input$objArr, controlflow$obj) => ({
   },
 });
 
+const makeAwaitTrueLeafLogic = () => (input$objArr, controlflow$obj) => ({
+  _stream: input$objArr[0]._stream.pipe(map(() => true)),
+  _control: {
+    _stream: controlflow$obj._stream,
+  },
+});
+
 describe("leafloopyspell forever runtime", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -644,5 +651,105 @@ describe("leafloopyspell forever runtime", () => {
     vi.advanceTimersByTime(10);
 
     expect(outputs).toEqual(["one", "two"]);
+  });
+
+  it("emits control-aligned dataplane values in stream+forever mode for downstream pairing", async () => {
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: makeIdentityLeafLogic(),
+      stream: {},
+      "forever:1s": {},
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-1",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$.pipe(map((value) => value)) }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const outputs = [];
+    output$obj._stream.subscribe((value) => {
+      outputs.push(value);
+    });
+    const downstreamPairs = [];
+    output$obj._control._stream
+      .pipe(
+        withLatestFrom(output$obj._stream),
+        map(([_ctrl, dataOut]) => dataOut),
+      )
+      .subscribe((value) => {
+        downstreamPairs.push(value);
+      });
+
+    const emit = (value, advanceMs = 20) => {
+      vi.advanceTimersByTime(advanceMs);
+      dataIn$.next(value);
+      ctrlIn$.next({ event: value });
+      vi.advanceTimersByTime(20);
+    };
+
+    emit("one");
+    emit("two");
+    emit("three");
+
+    expect(outputs).toEqual(["one", "two", "three"]);
+    expect(downstreamPairs).toEqual(["one", "two", "three"]);
+  });
+
+  it("emits final dataplane value before await:true exit for downstream pairing", async () => {
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: makeIdentityLeafLogic(),
+      "await:1s": {
+        _default: makeAwaitTrueLeafLogic(),
+      },
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-1",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$.pipe(map((value) => value)) }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const outputs = [];
+    output$obj._stream.subscribe((value) => {
+      outputs.push(value);
+    });
+    const downstreamPairs = [];
+    output$obj._control._stream
+      .pipe(
+        withLatestFrom(output$obj._stream),
+        map(([_ctrl, dataOut]) => dataOut),
+      )
+      .subscribe((value) => {
+        downstreamPairs.push(value);
+      });
+
+    dataIn$.next("one");
+    ctrlIn$.next({ event: "one" });
+    vi.advanceTimersByTime(20);
+
+    dataIn$.next("two");
+    ctrlIn$.next({ event: "two" });
+    vi.advanceTimersByTime(20);
+
+    expect(outputs.length).toBeGreaterThan(0);
+    expect(outputs[0]).toBe("one");
+    expect(downstreamPairs.length).toBeGreaterThan(0);
+    expect(downstreamPairs[0]).toBe("one");
   });
 });
