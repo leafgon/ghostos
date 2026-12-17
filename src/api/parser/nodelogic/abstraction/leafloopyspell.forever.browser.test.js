@@ -47,6 +47,24 @@ const makeAwaitTrueLeafLogic = () => (input$objArr, controlflow$obj) => ({
   },
 });
 
+const makeIncrementLeafLogic = () => (input$objArr, controlflow$obj) => ({
+  _stream: input$objArr[0]._stream.pipe(
+    map((value) => (typeof value === "number" ? value + 1 : value)),
+  ),
+  _control: {
+    _stream: controlflow$obj._stream,
+  },
+});
+
+const makeAwaitAtLeastLeafLogic = (threshold) => (input$objArr, controlflow$obj) => ({
+  _stream: input$objArr[0]._stream.pipe(
+    map((value) => typeof value === "number" && value >= threshold),
+  ),
+  _control: {
+    _stream: controlflow$obj._stream,
+  },
+});
+
 describe("leafloopyspell forever runtime", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -573,6 +591,89 @@ describe("leafloopyspell forever runtime", () => {
     vi.advanceTimersByTime(10);
 
     expect(outputs).toEqual(["one", "two"]);
+  });
+
+  it("keeps forever mode reactive by default without self-iterating _default output", async () => {
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: makeIncrementLeafLogic(),
+      "forever:1s": {},
+      "await:1s": {
+        _default: makeAwaitAtLeastLeafLogic(3),
+      },
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-1",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$.pipe(map((value) => value)) }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const outputs = [];
+    output$obj._stream.subscribe((value) => {
+      outputs.push(value);
+    });
+
+    ctrlIn$.next({ event: "arm" });
+    vi.advanceTimersByTime(10);
+
+    dataIn$.next(0);
+    vi.advanceTimersByTime(80);
+
+    expect(outputs).toEqual([1]);
+  });
+
+  it("optionally self-iterates forever mode when _default emits dataplane output", async () => {
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: makeIncrementLeafLogic(),
+      "forever:1s": {},
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-1",
+      refnodedata: {
+        leaf: {
+          logic: {
+            type: "leafloopyspell",
+            args: {
+              foreverSelfIterate: true,
+              foreverSelfIterateDelayMs: 1,
+            },
+          },
+        },
+      },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$.pipe(map((value) => value)) }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const outputs = [];
+    output$obj._stream.subscribe((value) => {
+      outputs.push(value);
+    });
+
+    ctrlIn$.next({ event: "arm" });
+    vi.advanceTimersByTime(10);
+
+    dataIn$.next(0);
+    vi.advanceTimersByTime(100);
+
+    expect(outputs.length).toBeGreaterThan(1);
+    expect(outputs[0]).toBe(1);
+    expect(outputs[1]).toBe(2);
   });
 
   it("runs await branch with _default dataplane output when await label exists", async () => {
