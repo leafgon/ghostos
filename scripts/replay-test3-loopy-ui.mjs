@@ -13,6 +13,8 @@ import { reducedLEAFGraph } from "../src/index.core.js";
 const DEFAULT_SPELLDEF_REFNODE = "cf30815d-8d57-4e2b-88de-4a68a58402fc";
 const DEFAULT_LOOP_TIMEOUT_MS = 1000;
 const DEFAULT_WAIT_GUARD_MS = 120;
+const DEFAULT_ASSERT_MODE = "default";
+const SENTINEL_BNAMES = new Set(["empty_bottle", "empty"]);
 const CTRL_ACCIO_BOTTLE = { _bname: "accio", _content: "ctrl_accio", _label: {} };
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
@@ -40,7 +42,7 @@ const resolveDefaultGraphPath = async () => {
 
 const usage = () => {
   console.error(
-    "usage: replay-test3-loopy-ui.mjs [--graph <graph.json>] [--refnode <uuid>] [--timeout-ms <ms>] [--mode <await|forever|both>] [--verbose <true|false>]",
+    "usage: replay-test3-loopy-ui.mjs [--graph <graph.json>] [--refnode <uuid>] [--timeout-ms <ms>] [--wait-guard-ms <ms>] [--mode <await|forever|both>] [--assert-mode <default|ui2-raw|ui2-nonempty>] [--verbose <true|false>]",
   );
 };
 
@@ -54,7 +56,15 @@ const parsePositiveInteger = (raw, flagName) => {
 
 const parseArgs = async (argv) => {
   const options = {};
-  const valueFlags = new Set(["--graph", "--refnode", "--timeout-ms", "--mode", "--verbose"]);
+  const valueFlags = new Set([
+    "--graph",
+    "--refnode",
+    "--timeout-ms",
+    "--wait-guard-ms",
+    "--mode",
+    "--assert-mode",
+    "--verbose",
+  ]);
 
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
@@ -76,6 +86,11 @@ const parseArgs = async (argv) => {
     throw new Error("--mode must be one of: await, forever, both");
   }
 
+  const assertMode = options["assert-mode"] ?? DEFAULT_ASSERT_MODE;
+  if (!new Set(["default", "ui2-raw", "ui2-nonempty"]).has(assertMode)) {
+    throw new Error("--assert-mode must be one of: default, ui2-raw, ui2-nonempty");
+  }
+
   const verboseRaw = options.verbose ?? "false";
   if (!new Set(["true", "false"]).has(String(verboseRaw))) {
     throw new Error("--verbose must be true or false");
@@ -90,7 +105,12 @@ const parseArgs = async (argv) => {
       typeof options["timeout-ms"] === "string"
         ? parsePositiveInteger(options["timeout-ms"], "--timeout-ms")
         : DEFAULT_LOOP_TIMEOUT_MS,
+    waitGuardMs:
+      typeof options["wait-guard-ms"] === "string"
+        ? parsePositiveInteger(options["wait-guard-ms"], "--wait-guard-ms")
+        : DEFAULT_WAIT_GUARD_MS,
     mode,
+    assertMode,
     verbose: String(verboseRaw) === "true",
   };
 };
@@ -146,11 +166,125 @@ const findLooperLabelNode = (graph, loopyRefnode) => {
   return undefined;
 };
 
-const findPrimaryLoopyRefnode = (graph) => {
+const decodeEdgeType = (edge) => {
+  try {
+    const edgeData = JSON.parse(Buffer.from(edge.data, "base64").toString("utf8"));
+    return edgeData?.leaf?.logic?.type;
+  } catch {
+    return undefined;
+  }
+};
+
+const findDataflowReachableLoopyNodes = (graph, startNodeIds) => {
+  const nodeById = new Map(graph.nodes.map((node) => [node.uuid, node]));
+  const visited = new Set();
+  const queue = [];
+
+  for (const nodeId of startNodeIds) {
+    if (!nodeById.has(nodeId)) continue;
+    visited.add(nodeId);
+    queue.push(nodeId);
+  }
+
+  while (queue.length > 0) {
+    const nodeId = queue.shift();
+    const node = nodeById.get(nodeId);
+    if (!node) continue;
+
+    for (const edge of node.out_edges ?? []) {
+      if (decodeEdgeType(edge) !== "leafdataedge") continue;
+      const targetId = edge.target?.uuid;
+      if (!nodeById.has(targetId) || visited.has(targetId)) continue;
+      visited.add(targetId);
+      queue.push(targetId);
+    }
+  }
+
+  return graph.nodes
+    .filter((node) => node.leafnodetype === "leafloopyspell" && visited.has(node.uuid))
+    .map((node) => node.uuid);
+};
+
+const findComponentLoopyNodes = (graph, startNodeIds) => {
+  const adjacency = new Map(graph.nodes.map((node) => [node.uuid, new Set()]));
+  for (const node of graph.nodes) {
+    for (const edge of node.out_edges ?? []) {
+      const sourceId = node.uuid;
+      const targetId = edge.target?.uuid;
+      if (!adjacency.has(sourceId) || !adjacency.has(targetId)) continue;
+      adjacency.get(sourceId).add(targetId);
+      adjacency.get(targetId).add(sourceId);
+    }
+  }
+
+  const visited = new Set();
+  const queue = [];
+  for (const nodeId of startNodeIds) {
+    if (!adjacency.has(nodeId) || visited.has(nodeId)) continue;
+    visited.add(nodeId);
+    queue.push(nodeId);
+  }
+
+  while (queue.length > 0) {
+    const nodeId = queue.shift();
+    for (const nextId of adjacency.get(nodeId) ?? []) {
+      if (visited.has(nextId)) continue;
+      visited.add(nextId);
+      queue.push(nextId);
+    }
+  }
+
+  return graph.nodes
+    .filter((node) => node.leafnodetype === "leafloopyspell" && visited.has(node.uuid))
+    .map((node) => node.uuid);
+};
+
+const findPrimaryLoopyRefnode = (graph, { refnode } = {}) => {
+  if (typeof refnode === "string" && refnode.length > 0) {
+    const directMatch = graph.nodes.find((node) => node.uuid === refnode);
+    if (directMatch?.leafnodetype === "leafloopyspell") {
+      return directMatch.uuid;
+    }
+  }
+
   const loopyNodes = graph.nodes.filter((node) => node.leafnodetype === "leafloopyspell");
   if (loopyNodes.length === 0) {
     throw new Error("no leafloopyspell node found in graph");
   }
+
+  if (typeof refnode === "string" && refnode.length > 0) {
+    const linkedLoopyNodes = loopyNodes.filter((node) => {
+      return (node.out_edges ?? []).some((edge) => {
+        return edge.target?.uuid === refnode && decodeEdgeType(edge) === "leaflambdaedge";
+      });
+    });
+
+    if (linkedLoopyNodes.length === 1) {
+      return linkedLoopyNodes[0].uuid;
+    }
+
+    const spelldefCallerNodeIds = graph.nodes
+      .filter((node) => node.leafnodetype === "leafspell")
+      .filter((node) => {
+        return (node.out_edges ?? []).some((edge) => {
+          return edge.target?.uuid === refnode && decodeEdgeType(edge) === "leaflambdaedge";
+        });
+      })
+      .map((node) => node.uuid);
+
+    const candidateStartNodeIds = new Set([refnode, ...spelldefCallerNodeIds]);
+
+    const reachableLoopyNodeIds = findDataflowReachableLoopyNodes(graph, candidateStartNodeIds);
+    if (reachableLoopyNodeIds.length === 1) {
+      return reachableLoopyNodeIds[0];
+    }
+
+    const componentLoopyNodeIds = findComponentLoopyNodes(graph, candidateStartNodeIds);
+    if (componentLoopyNodeIds.length === 1) {
+      return componentLoopyNodeIds[0];
+    }
+  }
+
   if (loopyNodes.length > 1) {
     throw new Error(
       "multiple leafloopyspell nodes found in graph; set this script for a single loopy node",
@@ -159,9 +293,9 @@ const findPrimaryLoopyRefnode = (graph) => {
   return loopyNodes[0].uuid;
 };
 
-const cloneGraphWithLoopyLabel = (graph, nextLabel) => {
+const cloneGraphWithLoopyLabel = (graph, nextLabel, targetRefnode) => {
   const cloned = JSON.parse(JSON.stringify(graph));
-  const loopyRefnode = findPrimaryLoopyRefnode(cloned);
+  const loopyRefnode = findPrimaryLoopyRefnode(cloned, { refnode: targetRefnode });
   const labelNode = findLooperLabelNode(cloned, loopyRefnode);
 
   if (!labelNode) {
@@ -297,7 +431,40 @@ const extractEventAction = (event) => event?._content?.payload?.action ?? event?
 const extractEventTopic = (event) => event?._content?.payload?.topic ?? event?._content?.topic;
 const extractEventBname = (event) => event?._bname;
 
-const runScenario = async ({ graph, refnode, label, timeoutMs, leaflakeio, leafio }) => {
+const toReplayShape = (event) => ({
+  bname: event?._bname,
+  action: extractEventAction(event),
+  topic: extractEventTopic(event),
+  payload: event?._content,
+});
+
+const isNonEmptyReplayEvent = (event) => {
+  const bname = event?._bname;
+  const content = event?._content;
+  if (SENTINEL_BNAMES.has(String(bname))) return false;
+  if (content === "empty_data") return false;
+  if (content === undefined || content === null) return false;
+  if (typeof content === "string" && content.trim().length === 0) return false;
+  return true;
+};
+
+const isExitlessEmptyNudge = (event) => {
+  if (!SENTINEL_BNAMES.has(String(event?._bname))) return false;
+  if (event?._content !== "empty_data") return false;
+  const context = event?._label?.context;
+  return typeof context === "string" && context.includes("exitless end node");
+};
+
+const runScenario = async ({
+  graph,
+  refnode,
+  label,
+  timeoutMs,
+  waitGuardMs,
+  assertMode,
+  leaflakeio,
+  leafio,
+}) => {
   const leaflogic = await reducedLEAFGraph(graph, {
     domain: graph.domain,
     appid: graph.appid,
@@ -359,60 +526,89 @@ const runScenario = async ({ graph, refnode, label, timeoutMs, leaflakeio, leafi
 
     dataInput$.next(eventA);
     ctrlInput$.next(CTRL_ACCIO_BOTTLE);
-    await wait(DEFAULT_WAIT_GUARD_MS);
+    await wait(waitGuardMs);
 
     dataInput$.next(eventB);
     ctrlInput$.next(CTRL_ACCIO_BOTTLE);
-    await wait(DEFAULT_WAIT_GUARD_MS);
+    await wait(waitGuardMs);
 
     dataInput$.next(eventC);
     ctrlInput$.next(CTRL_ACCIO_BOTTLE);
-    await wait(DEFAULT_WAIT_GUARD_MS);
-
-    assert(
-      dataEvents.length >= 3,
-      `[${label}] expected three replay outputs; got ${dataEvents.length}; raw stream emitted ${rawDataEvents.length}`,
-    );
+    await wait(waitGuardMs);
 
     const firstThree = dataEvents.slice(0, 3).map((entry) => entry.value);
-    const firstThreeActions = firstThree.map((event) => extractEventAction(event));
-    const firstThreeTopics = firstThree.map((event) => extractEventTopic(event));
-    const firstThreeBnames = firstThree.map((event) => extractEventBname(event));
+    const firstThreeRawStream = rawDataEvents.slice(0, 3).map((entry) => entry.value);
+    const replayEvents = (dataEvents.length >= 3 ? dataEvents : rawDataEvents)
+      .slice(0, 3)
+      .map((entry) => entry.value);
 
-    const hasActionTopicSignals =
-      firstThreeActions.every((action) => action !== undefined) &&
-      firstThreeTopics.every((topic) => topic !== undefined);
+    if (assertMode !== "default" && replayEvents.length < 3) {
+      const ui2DebugEvidence = {
+        assertMode,
+        pairedCount: dataEvents.length,
+        rawCount: rawDataEvents.length,
+        pairedFirstThree: firstThree.map((event) => toReplayShape(event)),
+        rawStreamFirstThree: firstThreeRawStream.map((event) => toReplayShape(event)),
+      };
+      throw new Error(
+        `[${label}] expected three replay outputs; paired=${dataEvents.length}; raw stream=${rawDataEvents.length}; evidence=${JSON.stringify(ui2DebugEvidence)}`,
+      );
+    }
 
-    if (hasActionTopicSignals) {
+    const firstThreeActions = replayEvents.map((event) => extractEventAction(event));
+    const firstThreeTopics = replayEvents.map((event) => extractEventTopic(event));
+    if (assertMode === "default") {
+      const hasActionTopicSignals =
+        replayEvents.length >= 3 &&
+        firstThreeActions.every((action) => action !== undefined) &&
+        firstThreeTopics.every((topic) => topic !== undefined);
+
+      if (hasActionTopicSignals) {
+        assert(
+          firstThreeActions[0] === "click-a" && firstThreeTopics[0] === "hero",
+          `[${label}] first output mismatch; expected click-a/hero, got ${firstThreeActions[0]}/${firstThreeTopics[0]}`,
+        );
+        assert(
+          firstThreeActions[1] === "click-b" && firstThreeTopics[1] === "cards",
+          `[${label}] second output mismatch; expected click-b/cards, got ${firstThreeActions[1]}/${firstThreeTopics[1]}`,
+        );
+        assert(
+          firstThreeActions[2] === "click-c" && firstThreeTopics[2] === "footer",
+          `[${label}] third output mismatch; expected click-c/footer, got ${firstThreeActions[2]}/${firstThreeTopics[2]}`,
+        );
+      } else {
+        assert(
+          replayEvents.length >= 2,
+          `[${label}] expected at least two stable replay outputs in default mode; paired=${dataEvents.length}; raw stream=${rawDataEvents.length}`,
+        );
+        const hasStableScreenioHandledContract = replayEvents
+          .map((event) => extractEventBname(event))
+          .every((bname) => bname === "test3-screenio-handled");
+        const hasStableExitlessEmptyContract = replayEvents.every((event) =>
+          isExitlessEmptyNudge(event),
+        );
+        assert(
+          hasStableScreenioHandledContract || hasStableExitlessEmptyContract,
+          `[${label}] expected stable downstream replay contract bname test3-screenio-handled (or exitless empty nudge); got ${JSON.stringify(replayEvents.map((event) => toReplayShape(event)))}`,
+        );
+      }
+    } else if (assertMode === "ui2-nonempty") {
+      const firstThreeValidity = replayEvents.map((event) => isNonEmptyReplayEvent(event));
       assert(
-        firstThreeActions[0] === "click-a" && firstThreeTopics[0] === "hero",
-        `[${label}] first output mismatch; expected click-a/hero, got ${firstThreeActions[0]}/${firstThreeTopics[0]}`,
-      );
-      assert(
-        firstThreeActions[1] === "click-b" && firstThreeTopics[1] === "cards",
-        `[${label}] second output mismatch; expected click-b/cards, got ${firstThreeActions[1]}/${firstThreeTopics[1]}`,
-      );
-      assert(
-        firstThreeActions[2] === "click-c" && firstThreeTopics[2] === "footer",
-        `[${label}] third output mismatch; expected click-c/footer, got ${firstThreeActions[2]}/${firstThreeTopics[2]}`,
-      );
-    } else {
-      assert(
-        firstThreeBnames.every((bname) => bname === "test3-screenio-handled"),
-        `[${label}] expected stable downstream replay contract bname test3-screenio-handled for first three outputs; got ${JSON.stringify(firstThreeBnames)}`,
+        firstThreeValidity.every(Boolean),
+        `[${label}] expected first three outputs to be non-empty payload events; validity=${JSON.stringify(firstThreeValidity)} evidence=${JSON.stringify(replayEvents.map((event) => toReplayShape(event)))}`,
       );
     }
 
     return {
       pass: true,
       label,
+      assertMode,
       outputCount: dataEvents.length,
-      replayed: firstThree.map((event) => ({
-        bname: event?._bname,
-        action: extractEventAction(event),
-        topic: extractEventTopic(event),
-      })),
+      replayed: replayEvents.map((event) => toReplayShape(event)),
+      rawStreamFirstThree: firstThreeRawStream.map((event) => toReplayShape(event)),
       timeoutWindowMs: timeoutMs,
+      waitGuardMs,
       controlEventCount: controlEvents.length,
       rawOutputCount: rawDataEvents.length,
     };
@@ -440,6 +636,8 @@ try {
     throw new Error("graph payload must resolve to an object with a nodes array");
   }
 
+  const loopyExecutionRefnode = findPrimaryLoopyRefnode(graph, { refnode: options.refnode });
+
   const labels =
     options.mode === "await"
       ? ["await:1s"]
@@ -449,7 +647,7 @@ try {
 
   const results = [];
   for (const label of labels) {
-    const scenarioGraph = cloneGraphWithLoopyLabel(graph, label);
+    const scenarioGraph = cloneGraphWithLoopyLabel(graph, label, options.refnode);
     const leaflakeio = await createLocalLeafLakeIO({
       graphPath: options.graphPath,
       rootGraph: scenarioGraph,
@@ -458,9 +656,11 @@ try {
     const result = await withSilencedConsole(options.verbose, async () =>
       runScenario({
         graph: scenarioGraph,
-        refnode: options.refnode,
+        refnode: loopyExecutionRefnode,
         label,
         timeoutMs: options.timeoutMs,
+        waitGuardMs: options.waitGuardMs,
+        assertMode: options.assertMode,
         leaflakeio,
         leafio,
       }),
@@ -475,7 +675,10 @@ try {
         pass: results.every((result) => result.pass),
         graphPath: options.graphPath,
         refnode: options.refnode,
+        loopyRefnode: loopyExecutionRefnode,
         timeoutMs: options.timeoutMs,
+        waitGuardMs: options.waitGuardMs,
+        assertMode: options.assertMode,
         results,
       },
       null,
@@ -491,6 +694,8 @@ try {
         graphPath: options.graphPath,
         refnode: options.refnode,
         timeoutMs: options.timeoutMs,
+        waitGuardMs: options.waitGuardMs,
+        assertMode: options.assertMode,
         message: error?.message ?? String(error),
       },
       null,

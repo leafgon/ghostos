@@ -127,6 +127,73 @@ const hasForeverTimedOut = (loopStartedAtMs, foreverLoopConfig) => {
   return Date.now() - loopStartedAtMs >= foreverLoopConfig.timeoutMs;
 };
 
+const ITERATION_BOTTLE_NAME = "iteration";
+const ITERATION_PROVENANCE_LABEL_KEY = "provenance";
+const EMPTY_SENTINEL_BNAMES = new Set(["empty", "empty_bottle"]);
+
+const parseNonNegativeIntegerEnv = (rawValue, fallbackValue) => {
+  if (rawValue === undefined || rawValue === null) return fallbackValue;
+  const parsed = Number.parseInt(String(rawValue), 10);
+  if (!Number.isFinite(parsed) || parsed < 0) return fallbackValue;
+  return parsed;
+};
+
+const selfIterateScheduleDelayMs = parseNonNegativeIntegerEnv(
+  typeof process !== "undefined" ? process?.env?.GHOSTOS_LOOPY_SELF_ITERATE_DELAY_MS : undefined,
+  1,
+);
+
+const hasNumericLoopLabel = (dict) =>
+  Boolean(dict) && Object.keys(dict).some((key) => isPositiveWholeNumberStr(key));
+
+const asSelfIterateBottle = ({ payload, refnode } = {}) => {
+  return doBottle(ITERATION_BOTTLE_NAME, payload, {
+    [ITERATION_PROVENANCE_LABEL_KEY]: refnode,
+  });
+};
+
+const resolveSelfIterateInput = ({ dataIn, refnode } = {}) => {
+  const isIterationBottle =
+    dataIn !== null && typeof dataIn === "object" && dataIn._bname === ITERATION_BOTTLE_NAME;
+  if (!isIterationBottle) {
+    return {
+      isIterationBottle: false,
+      isOwnIterationBottle: false,
+      dataOut: dataIn,
+    };
+  }
+
+  const isOwnIterationBottle = dataIn?._label?.[ITERATION_PROVENANCE_LABEL_KEY] === refnode;
+  return {
+    isIterationBottle: true,
+    isOwnIterationBottle,
+    dataOut: dataIn,
+  };
+};
+
+const normalizeSelfIteratePayload = ({ invokeOutput, refnode } = {}) => {
+  const resolvedOutput = resolveSelfIterateInput({
+    dataIn: invokeOutput,
+    refnode,
+  });
+  if (resolvedOutput.isOwnIterationBottle) {
+    return invokeOutput?._content;
+  }
+  return invokeOutput;
+};
+
+const isSentinelEmptyBottle = (value) => {
+  if (value === null || typeof value !== "object") return false;
+  if (!EMPTY_SENTINEL_BNAMES.has(value._bname)) return false;
+  return value._content === "empty_data" || value._content === undefined || value._content === null;
+};
+
+const canScheduleSelfIteration = (value) => {
+  if (value === undefined) return false;
+  if (isSentinelEmptyBottle(value)) return false;
+  return true;
+};
+
 const LEAFLOOPYSPELL_RUNTIME_TARGET_KEY = "node:leafloopyspell";
 const LEAFLOOPYSPELL_POLICY_BUILD_DEFAULTS = Object.freeze({
   featureFlags: Object.freeze({
@@ -268,275 +335,11 @@ const _leafloopyspell = {
         awaitLabelKey && reduced_lambda_obj ? reduced_lambda_obj[awaitLabelKey] : undefined;
       const hasAwaitLabel = awaitLabelKey !== undefined;
       const shouldUseAwaitMode = hasAwaitLabel || is_forever;
-      const foreverSelfIterateEnabled =
-        refnodedata?.leaf?.logic?.args?.foreverSelfIterate === true ||
-        refnodedata?.leaf?.logic?.args?.selfIterateForever === true;
-      const configuredForeverSelfIterateDelayMs = Number(
-        refnodedata?.leaf?.logic?.args?.foreverSelfIterateDelayMs ??
-          refnodedata?.leaf?.logic?.args?.selfIterateDelayMs,
-      );
-      const foreverSelfIterateDelayMs =
-        Number.isFinite(configuredForeverSelfIterateDelayMs) &&
-        configuredForeverSelfIterateDelayMs >= 0
-          ? Math.floor(configuredForeverSelfIterateDelayMs)
-          : 1;
+      const hasNumericLabel = hasNumericLoopLabel(reduced_lambda_obj);
+      const selfIterateModeEnabled =
+        hasDefaultLabel && (hasNumericLabel || hasAwaitLabel || is_forever);
 
-      if (hasDefaultLabel && is_forever && foreverSelfIterateEnabled) {
-        return (input$objArr, controlflow$obj) => {
-          const runtimeExecution = resolveLeafLoopyspellRuntimeExecution({
-            controlflowObj: controlflow$obj,
-          });
-          const isPolicyDataTriggeredMode = runtimeExecution.mode === "policy";
-
-          const throttled_ctrlflow$obj = {
-            _stream: controlflow$obj._stream.pipe(
-              map((_ctrl_data) => {
-                if (loopThrottleGate(10)) {
-                  console.log("spell executed");
-                  return _ctrl_data;
-                } else {
-                  console.log("spell throttled");
-                  return undefined;
-                }
-              }),
-              filter((_data) => _data !== undefined),
-              share(),
-            ),
-          };
-
-          let idxcache = 0;
-          let loopydata_cache = [];
-          let loop_started_at_ms = undefined;
-          let forever_timeout_subs = undefined;
-          let latest_data_cache = undefined;
-          let is_loop_stopped = false;
-          let is_loop_terminated = false;
-          let ctrl_input_subs = undefined;
-          let ctrl_in_cache = undefined;
-
-          const synthetic_ctrl_signal = {
-            _label: {
-              source: "leafloopyspell.forever.synthetic-control",
-              refnode,
-            },
-          };
-
-          const getCurrentCtrlSignal = () =>
-            ctrl_in_cache === undefined ? synthetic_ctrl_signal : ctrl_in_cache;
-
-          const clearForeverTimeout = () => {
-            if (forever_timeout_subs !== undefined && !forever_timeout_subs.closed) {
-              forever_timeout_subs.unsubscribe();
-            }
-            forever_timeout_subs = undefined;
-          };
-
-          const stopDataInputStream = () => {
-            if (data_input_subs !== undefined && !data_input_subs.closed) {
-              data_input_subs.unsubscribe();
-            }
-            data_input_subs = undefined;
-          };
-
-          const stopControlInputStream = () => {
-            if (ctrl_input_subs !== undefined && !ctrl_input_subs.closed) {
-              ctrl_input_subs.unsubscribe();
-            }
-            ctrl_input_subs = undefined;
-          };
-
-          const stopOutputControlDrive = () => {
-            if (op_ctrl_drive_subs !== undefined && !op_ctrl_drive_subs.closed) {
-              op_ctrl_drive_subs.unsubscribe();
-            }
-            op_ctrl_drive_subs = undefined;
-          };
-
-          const stopLoopOutputStream = () => {
-            if (op_subs !== undefined && !op_subs.closed) {
-              op_subs.unsubscribe();
-            }
-            op_subs = undefined;
-          };
-
-          const stopForeverSelfIterateLoop = () => {
-            if (is_loop_stopped) return;
-            is_loop_stopped = true;
-            is_loop_terminated = true;
-            console.log("leafloopyspell forever self-iterate loop stopping...");
-            if (latest_data_cache !== undefined) {
-              ctrl_in_cache = latest_data_cache[0];
-            }
-            stopDataInputStream();
-            stopControlInputStream();
-            stopLoopOutputStream();
-            stopOutputControlDrive();
-            clearForeverTimeout();
-            loopystopper$.next();
-          };
-
-          const restartForeverTimeout = () => {
-            if (loop_started_at_ms === undefined) return;
-            clearForeverTimeout();
-            forever_timeout_subs = timer(foreverLoopConfig.timeoutMs)
-              .pipe(takeUntil(loopystopper$))
-              .subscribe(() => {
-                console.log("leafloopyspell forever timeout reached, stopping loopy spell...");
-                stopForeverSelfIterateLoop();
-              });
-          };
-
-          const preprocessfunc = (_data_in) => {
-            const _data_out = _data_in;
-            if (is_bypass) {
-              if (isPolicyDataTriggeredMode) loopydata_cache = [_data_in];
-              else if (loopydata_cache.length === 0) loopydata_cache.push(_data_in);
-            }
-            return _data_out;
-          };
-
-          let loopymetactrl$ = new Subject();
-          let loopymetadata$ = new Subject();
-          let loopystopper$ = new Subject();
-          const relay_data_out$ = new Subject();
-          const relay_ctrl_out$ = new Subject();
-
-          let op_subs = undefined;
-          let op_ctrl_drive_subs = undefined;
-          const mergedinput$obj = mergeDataflows(input$objArr);
-          let data_input_subs = undefined;
-
-          const output$obj = driveDataflowByCtrlflow(
-            { _stream: loopymetactrl$ },
-            [{ _stream: loopymetadata$ }],
-            undefined,
-            { ...node_context, metastep: "executing forever self-iterate loopyspell" },
-            {
-              leaflogic: reduced_lambda_obj._default,
-              datalogic: {
-                pre: preprocessfunc,
-                post: (_data) => {
-                  idxcache += 1;
-                  const resolvedOutput = resolveLoopyPostOutput({
-                    isBypass: is_bypass,
-                    hasStreamLabel: "stream" in reduced_lambda_obj,
-                    invokeOutput: _data,
-                    loopydata_cache,
-                    idxcache,
-                    loopcount,
-                  });
-                  loopydata_cache = resolvedOutput.loopydata_cache;
-                  idxcache = resolvedOutput.idxcache;
-                  return resolvedOutput.outputData;
-                },
-              },
-            },
-          );
-
-          const queueSelfIteration = (outputData, ctrlSignal) => {
-            if (is_loop_stopped || is_loop_terminated) return;
-            if (outputData === undefined) return;
-            timer(foreverSelfIterateDelayMs)
-              .pipe(take(1), takeUntil(loopystopper$))
-              .subscribe(() => {
-                if (is_loop_stopped || is_loop_terminated) return;
-                loopymetadata$.next(outputData);
-                loopymetactrl$.next(ctrlSignal);
-              });
-          };
-
-          op_ctrl_drive_subs = output$obj._control._stream
-            .pipe(takeUntil(loopystopper$))
-            .subscribe({
-              error: (_error) => {
-                console.error("leafloopyspell forever self-iterate control stream error: ", _error);
-                stopForeverSelfIterateLoop();
-              },
-            });
-
-          op_subs = output$obj._stream.pipe(takeUntil(loopystopper$)).subscribe({
-            next: (_data_out) => {
-              const ctrlSignal = getCurrentCtrlSignal();
-              latest_data_cache = [ctrlSignal, _data_out];
-              relay_data_out$.next(_data_out);
-              relay_ctrl_out$.next(ctrlSignal);
-              queueSelfIteration(_data_out, ctrlSignal);
-            },
-            error: (_err) => {
-              console.error("leafloopyspell forever self-iterate stream error: ", _err);
-              stopForeverSelfIterateLoop();
-            },
-          });
-
-          ctrl_input_subs = throttled_ctrlflow$obj._stream
-            .pipe(takeUntil(loopystopper$))
-            .subscribe({
-              next: (_ctrl_in) => {
-                ctrl_in_cache = _ctrl_in;
-              },
-              error: (_error) => {
-                console.error("leafloopyspell forever self-iterate control input error: ", _error);
-                stopForeverSelfIterateLoop();
-              },
-            });
-
-          data_input_subs = mergedinput$obj._stream.pipe(takeUntil(loopystopper$)).subscribe({
-            next: (_data_in) => {
-              if (is_loop_stopped || is_loop_terminated) return;
-
-              if (loop_started_at_ms === undefined) {
-                idxcache = 0;
-                loopydata_cache = [];
-                latest_data_cache = undefined;
-              }
-
-              loop_started_at_ms = Date.now();
-              restartForeverTimeout();
-
-              const ctrlSignal = getCurrentCtrlSignal();
-              loopymetadata$.next(_data_in);
-              loopymetactrl$.next(ctrlSignal);
-            },
-            error: (_error) => {
-              console.error("leafloopyspell forever self-iterate data input error: ", _error);
-              stopForeverSelfIterateLoop();
-            },
-          });
-
-          const selfIterateOutput$obj = {
-            _stream: !(reduced_lambda_obj.final && "_default" in reduced_lambda_obj.final)
-              ? relay_data_out$.pipe(
-                  filter(
-                    (_outflow_data) =>
-                      JSON.stringify({ ..._outflow_data, _label: {} }) !==
-                      JSON.stringify(raceConditionError),
-                  ),
-                  map((_data_out) => _data_out),
-                  share(),
-                )
-              : relay_data_out$.pipe(
-                  filter(
-                    (_outflow_data) =>
-                      JSON.stringify({ ..._outflow_data, _label: {} }) !==
-                      JSON.stringify(raceConditionError),
-                  ),
-                  switchMap((_data_out) => {
-                    return executeLEAFLogic(reduced_lambda_obj.final._default, _data_out);
-                  }),
-                  map((_data_out) => _data_out),
-                  share(),
-                ),
-            _control: {
-              _stream: relay_ctrl_out$.pipe(
-                map((_ctrl_out) => _ctrl_out),
-                share(),
-              ),
-            },
-          };
-
-          return autoDriveOutputByControl(selfIterateOutput$obj);
-        };
-      } else if (hasDefaultLabel && !shouldUseAwaitMode) {
+      if (hasDefaultLabel && !shouldUseAwaitMode) {
         //const mainloop$ = loopcount > 0 ? interval(loopinterval).pipe(take(loopcount)) : interval(loopinterval);
         //const loopysubject$ = (new BehaviorSubject()).pipe(skip(1));
         //const loopysubject$ = (new ReplaySubject(loopcount)); // will replay latest result upon subscription;
@@ -574,6 +377,7 @@ const _leafloopyspell = {
             controlflowObj: controlflow$obj,
           });
           const isPolicyDataTriggeredMode = runtimeExecution.mode === "policy";
+          const numericSelfIterateModeEnabled = selfIterateModeEnabled && hasNumericLabel;
 
           //const mergedinput$obj = mergeDataflows(flowinput$Arr);
           //const mergedinput$obj = combineDataflows(refnode, flowinput$Arr);
@@ -592,7 +396,8 @@ const _leafloopyspell = {
               }),
               filter((_data) => _data !== undefined),
               concatMap((_ctrl_in) => {
-                return from([...Array(effectiveLoopcount).keys()]).pipe(
+                const ctrlExpandCount = numericSelfIterateModeEnabled ? 1 : effectiveLoopcount;
+                return from([...Array(ctrlExpandCount).keys()]).pipe(
                   map((_idx) => {
                     return { ..._ctrl_in, _label: { ..._ctrl_in._label, loopyidx: _idx } };
                   }),
@@ -645,6 +450,8 @@ const _leafloopyspell = {
           let loopydata_cache = [];
           let loop_started_at_ms = undefined;
           let forever_timeout_subs = undefined;
+          let self_iteration_idx = 0;
+          const self_iteration_input$ = new Subject();
 
           const clearForeverTimeout = () => {
             if (forever_timeout_subs !== undefined && !forever_timeout_subs.closed) {
@@ -686,7 +493,14 @@ const _leafloopyspell = {
             // the _data_in, and it is simply passed to _data_out as is.
             // Now, the onus is on the LEAF construct designers (or users) to only go after the bottles that concern
             // their use cases, via using leafgate prior to passing data into leafloopyspell.
-            const _data_out = _data_in;
+            const resolvedInput = resolveSelfIterateInput({
+              dataIn: _data_in,
+              refnode,
+            });
+            if (resolvedInput.isOwnIterationBottle) {
+              self_iteration_idx += 1;
+            }
+            const _data_out = resolvedInput.dataOut;
             if (is_bypass) {
               if (isPolicyDataTriggeredMode) loopydata_cache = [_data_in];
               else if (loopydata_cache.length === 0) loopydata_cache.push(_data_in);
@@ -698,11 +512,38 @@ const _leafloopyspell = {
           let loopystopper$ = new ReplaySubject(1);
           let ctrl_in_cache = undefined;
           const mergedinput$obj = mergeDataflows(input$objArr);
+          const mergedinputWithSelfIterate$obj = numericSelfIterateModeEnabled
+            ? mergeDataflows([mergedinput$obj, { _stream: self_iteration_input$ }])
+            : mergedinput$obj;
           const forever_data_in$ = new ReplaySubject(1);
           const driveninput$objArr =
             is_forever && input$objArr.length === 1
               ? [{ _stream: forever_data_in$ }]
-              : input$objArr;
+              : numericSelfIterateModeEnabled
+                ? [{ _stream: mergedinputWithSelfIterate$obj._stream }]
+                : input$objArr;
+
+          const scheduleNumericSelfIteration = (_invoke_output) => {
+            if (!numericSelfIterateModeEnabled) return;
+            const scheduledIterationIdx = self_iteration_idx + 1;
+            if (scheduledIterationIdx <= 0) return;
+            const normalizedPayload = normalizeSelfIteratePayload({
+              invokeOutput: _invoke_output,
+              refnode,
+            });
+            if (!canScheduleSelfIteration(normalizedPayload)) return;
+            timer(selfIterateScheduleDelayMs)
+              .pipe(take(1), takeUntil(loopystopper$))
+              .subscribe(() => {
+                self_iteration_input$.next(
+                  asSelfIterateBottle({
+                    payload: normalizedPayload,
+                    refnode,
+                  }),
+                );
+                loopymetactrl$.next(ctrl_in_cache);
+              });
+          };
           const foreverCtrl$ = throttled_ctrlflow$obj._stream.pipe(
             take(1),
             switchMap((_ctrl_in) => {
@@ -735,6 +576,7 @@ const _leafloopyspell = {
               idxcache = 0;
               loopydata_cache = [];
               loop_started_at_ms = undefined;
+              self_iteration_idx = 0;
               clearForeverTimeout();
               loopymetactrl$.next(_ctrl_in); // pass thru the incoming ctrl signal, also acting as the first index call
               return loopymetactrl$;
@@ -759,8 +601,22 @@ const _leafloopyspell = {
                   if (loop_timed_out) {
                     stopForeverLoop();
                   }
-                  if (!loop_timed_out && !is_forever && idxcache < effectiveLoopcount) {
+                  if (
+                    !loop_timed_out &&
+                    !is_forever &&
+                    idxcache < effectiveLoopcount &&
+                    !numericSelfIterateModeEnabled
+                  ) {
                     loopymetactrl$.next(ctrl_in_cache); // next idx call
+                  }
+
+                  if (
+                    !loop_timed_out &&
+                    !is_forever &&
+                    idxcache < effectiveLoopcount &&
+                    numericSelfIterateModeEnabled
+                  ) {
+                    scheduleNumericSelfIteration(_data);
                   }
 
                   const resolvedOutput = resolveLoopyPostOutput({
@@ -826,6 +682,11 @@ const _leafloopyspell = {
       } else if (shouldUseAwaitMode) {
         // condition to interpret loopyspell as a rx.js subscription awaiting until an exit condition is met
         return (input$objArr, controlflow$obj) => {
+          if (!hasDefaultLabel) {
+            const passthroughInput$obj = mergeDataflows(input$objArr);
+            return { ...passthroughInput$obj, _control: controlflow$obj };
+          }
+
           const runtimeExecution = resolveLeafLoopyspellRuntimeExecution({
             controlflowObj: controlflow$obj,
           });
@@ -870,6 +731,15 @@ const _leafloopyspell = {
           let is_loop_terminated = false;
           let ctrl_input_subs = undefined;
           let ctrl_in_cache = undefined;
+          let self_iteration_idx = 0;
+          let buffered_await_outputs = [];
+          const hasStreamLabel = "stream" in reduced_lambda_obj;
+
+          const selfIterateInAwaitModeEnabled =
+            selfIterateModeEnabled && (hasAwaitLabel || is_forever);
+          const shouldBufferUntilAwaitExit =
+            selfIterateInAwaitModeEnabled && !hasStreamLabel && !is_bypass;
+          const self_iteration_input$ = new Subject();
 
           const synthetic_ctrl_signal = {
             _label: {
@@ -916,13 +786,30 @@ const _leafloopyspell = {
             op_subs = undefined;
           };
 
-          const stopAwaitLoop = () => {
+          const emitBufferedAwaitOutputs = (_ctrl_out) => {
+            if (!shouldBufferUntilAwaitExit) return;
+            if (buffered_await_outputs.length === 0) return;
+            relay_data_out$.next([...buffered_await_outputs]);
+            relay_ctrl_out$.next(_ctrl_out);
+            buffered_await_outputs = [];
+          };
+
+          const stopAwaitLoop = ({ emitBufferedOutput = false, ctrlSignal = undefined } = {}) => {
             if (is_loop_stopped) return;
             is_loop_stopped = true;
             is_loop_terminated = true;
             console.log("leafloopyspell exit condition met, stopping loopy spell subscription...");
             if (latest_data_cache !== undefined) {
               ctrl_in_cache = latest_data_cache[0];
+            }
+            if (emitBufferedOutput) {
+              const flushCtrlSignal =
+                ctrlSignal !== undefined
+                  ? ctrlSignal
+                  : latest_data_cache !== undefined
+                    ? latest_data_cache[0]
+                    : getCurrentCtrlSignal();
+              emitBufferedAwaitOutputs(flushCtrlSignal);
             }
             stopDataInputStream();
             stopControlInputStream();
@@ -939,7 +826,7 @@ const _leafloopyspell = {
               .pipe(takeUntil(loopystopper$))
               .subscribe(() => {
                 console.log("leafloopyspell forever timeout reached, stopping loopy spell...");
-                stopAwaitLoop();
+                stopAwaitLoop({ emitBufferedOutput: true });
               });
           };
 
@@ -960,7 +847,14 @@ const _leafloopyspell = {
             // the _data_in, and it is simply passed to _data_out as is.
             // Now, the onus is on the LEAF construct designers (or users) to only go after the bottles that concern
             // their use cases, via using leafgate prior to passing data into leafloopyspell.
-            const _data_out = _data_in;
+            const resolvedInput = resolveSelfIterateInput({
+              dataIn: _data_in,
+              refnode,
+            });
+            if (resolvedInput.isOwnIterationBottle) {
+              self_iteration_idx += 1;
+            }
+            const _data_out = resolvedInput.dataOut;
             if (is_bypass) {
               if (isPolicyDataTriggeredMode) loopydata_cache = [_data_in];
               else if (loopydata_cache.length === 0) loopydata_cache.push(_data_in);
@@ -977,7 +871,31 @@ const _leafloopyspell = {
           let op_subs = undefined;
           let op_ctrl_drive_subs = undefined;
           const mergedinput$obj = mergeDataflows(input$objArr);
+          const mergedinputWithSelfIterate$obj = selfIterateInAwaitModeEnabled
+            ? mergeDataflows([mergedinput$obj, { _stream: self_iteration_input$ }])
+            : mergedinput$obj;
           let data_input_subs = undefined;
+
+          const scheduleAwaitSelfIteration = (_invoke_output) => {
+            if (!selfIterateInAwaitModeEnabled) return;
+            const scheduledIterationIdx = self_iteration_idx + 1;
+            if (scheduledIterationIdx <= 0) return;
+            const normalizedPayload = normalizeSelfIteratePayload({
+              invokeOutput: _invoke_output,
+              refnode,
+            });
+            if (!canScheduleSelfIteration(normalizedPayload)) return;
+            timer(selfIterateScheduleDelayMs)
+              .pipe(take(1), takeUntil(loopystopper$))
+              .subscribe(() => {
+                self_iteration_input$.next(
+                  asSelfIterateBottle({
+                    payload: normalizedPayload,
+                    refnode,
+                  }),
+                );
+              });
+          };
 
           // construct await function stream
           const await_data_input$ = new Subject();
@@ -1009,7 +927,7 @@ const _leafloopyspell = {
                   idxcache += 1; // increment idx
                   const resolvedOutput = resolveLoopyPostOutput({
                     isBypass: is_bypass,
-                    hasStreamLabel: "stream" in reduced_lambda_obj,
+                    hasStreamLabel,
                     invokeOutput: _data,
                     loopydata_cache,
                     idxcache,
@@ -1037,21 +955,44 @@ const _leafloopyspell = {
               switchMap((_data_out) => {
                 const ctrlSignal = getCurrentCtrlSignal();
                 latest_data_cache = [ctrlSignal, _data_out];
-                relay_data_out$.next(_data_out);
-                relay_ctrl_out$.next(ctrlSignal);
+                if (shouldBufferUntilAwaitExit) {
+                  if (_data_out !== undefined) {
+                    buffered_await_outputs.push(_data_out);
+                  }
+                } else {
+                  relay_data_out$.next(_data_out);
+                  relay_ctrl_out$.next(ctrlSignal);
+                }
 
-                await_data_input$.next(_data_out);
-                await_ctrl_input$.next(ctrlSignal);
-                return await_output$obj._stream.pipe(take(1));
+                return new Observable((subscriber) => {
+                  const awaitSub = await_output$obj._stream.pipe(take(1)).subscribe({
+                    next: (_exit_cond) => {
+                      subscriber.next({ _exit_cond, _data_out, ctrlSignal });
+                      subscriber.complete();
+                    },
+                    error: (_error) => {
+                      subscriber.error(_error);
+                    },
+                  });
+
+                  await_data_input$.next(_data_out);
+                  await_ctrl_input$.next(ctrlSignal);
+
+                  return () => {
+                    awaitSub.unsubscribe();
+                  };
+                });
               }),
-              map((_exit_cond) => {
+              map(({ _exit_cond, _data_out, ctrlSignal }) => {
                 const loop_timed_out = hasForeverTimedOut(
                   loop_started_at_ms,
                   awaitLoopTimeoutConfig,
                 );
                 const should_exit = Boolean(_exit_cond) || loop_timed_out;
                 if (should_exit) {
-                  stopAwaitLoop();
+                  stopAwaitLoop({ emitBufferedOutput: true, ctrlSignal });
+                } else {
+                  scheduleAwaitSelfIteration(_data_out);
                 }
                 return should_exit;
               }),
@@ -1084,29 +1025,33 @@ const _leafloopyspell = {
               },
             });
 
-          data_input_subs = mergedinput$obj._stream.pipe(takeUntil(loopystopper$)).subscribe({
-            next: (_data_in) => {
-              if (is_loop_stopped || is_loop_terminated) return;
+          data_input_subs = mergedinputWithSelfIterate$obj._stream
+            .pipe(takeUntil(loopystopper$))
+            .subscribe({
+              next: (_data_in) => {
+                if (is_loop_stopped || is_loop_terminated) return;
 
-              if (loop_started_at_ms === undefined) {
-                idxcache = 0;
-                loopydata_cache = [];
-                latest_data_cache = undefined;
-              }
+                if (loop_started_at_ms === undefined) {
+                  idxcache = 0;
+                  loopydata_cache = [];
+                  latest_data_cache = undefined;
+                  self_iteration_idx = 0;
+                  buffered_await_outputs = [];
+                }
 
-              loop_started_at_ms = Date.now();
+                loop_started_at_ms = Date.now();
 
-              restartForeverTimeout();
+                restartForeverTimeout();
 
-              const ctrlSignal = getCurrentCtrlSignal();
-              loopymetadata$.next(_data_in);
-              loopymetactrl$.next(ctrlSignal);
-            },
-            error: (_error) => {
-              console.error("leafloopyspell in await mode had a data input error: ", _error);
-              stopAwaitLoop();
-            },
-          });
+                const ctrlSignal = getCurrentCtrlSignal();
+                loopymetadata$.next(_data_in);
+                loopymetactrl$.next(ctrlSignal);
+              },
+              error: (_error) => {
+                console.error("leafloopyspell in await mode had a data input error: ", _error);
+                stopAwaitLoop();
+              },
+            });
 
           const awaitOutput$obj = {
             _stream: !(reduced_lambda_obj.final && "_default" in reduced_lambda_obj.final)
