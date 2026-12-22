@@ -9,7 +9,7 @@ import {
   observeOn,
   startWith,
 } from "rxjs/operators";
-import { Subject, merge, zip, of, asyncScheduler } from "rxjs";
+import { Subject, merge, zip, of, asyncScheduler, Observable } from "rxjs";
 import { driveDataflowByCtrlflow, timeoutPromise } from "../../leaf.js";
 import { isBottle } from "../../predicates.js";
 import { doBottle } from "../datautils/bottling.js";
@@ -115,6 +115,22 @@ const createDataTriggeredControlStream = ({ inputObjs = [], controlflowObj } = {
     observeOn(asyncScheduler),
     share(),
   );
+};
+
+const autoDriveDataByControl = ({ data$, control$ } = {}) => {
+  return new Observable((subscriber) => {
+    const controlSub = control$.subscribe({
+      error: (_error) => {
+        subscriber.error(_error);
+      },
+    });
+    const dataSub = data$.subscribe(subscriber);
+
+    return () => {
+      dataSub.unsubscribe();
+      controlSub.unsubscribe();
+    };
+  }).pipe(share());
 };
 
 const extractMenuTestPayload = (inputValue) => {
@@ -923,7 +939,10 @@ const _leafspell = {
             share(),
           );
           return {
-            _stream: _outflow_data$,
+            _stream: autoDriveDataByControl({
+              data$: _outflow_data$,
+              control$: _outflow_ctrl$,
+            }),
             _control: { ..._controlflow$obj, _stream: _outflow_ctrl$ },
           };
         };
@@ -1246,7 +1265,10 @@ const _leafspell = {
             share(),
           );
           return {
-            _stream: _outflow_data$,
+            _stream: autoDriveDataByControl({
+              data$: _outflow_data$,
+              control$: _outflow_ctrl$,
+            }),
             _control: { ..._controlflow$obj, _stream: _outflow_ctrl$ },
           };
         };
@@ -1270,13 +1292,16 @@ const _leafspell = {
         //return output$obj;
 
         return {
-          _stream: output$obj._stream.pipe(
-            //filter(_outflow_data => _outflow_data !== raceConditionError),
-            map((_data_out) => {
-              return _data_out;
-            }),
-            share(),
-          ),
+          _stream: autoDriveDataByControl({
+            data$: output$obj._stream.pipe(
+              //filter(_outflow_data => _outflow_data !== raceConditionError),
+              map((_data_out) => {
+                return _data_out;
+              }),
+              share(),
+            ),
+            control$: output$obj._control._stream,
+          }),
           _control: {
             _stream: output$obj._control._stream.pipe(
               //filter(_outflow_data => _outflow_data !== raceConditionError),

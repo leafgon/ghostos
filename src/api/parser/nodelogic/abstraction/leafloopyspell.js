@@ -188,6 +188,27 @@ const isSentinelEmptyBottle = (value) => {
   return value._content === "empty_data" || value._content === undefined || value._content === null;
 };
 
+const isExitlessEmptyNudgeBottle = (value) => {
+  if (!isSentinelEmptyBottle(value)) return false;
+  const context = value?._label?.context;
+  return typeof context === "string" && context.includes("exitless end node");
+};
+
+const resolveInvokeOutputFromExitlessNudge = ({ invokeOutput, lastInput, refnode } = {}) => {
+  if (!isExitlessEmptyNudgeBottle(invokeOutput)) return invokeOutput;
+
+  const normalizedInput = normalizeSelfIteratePayload({
+    invokeOutput: lastInput,
+    refnode,
+  });
+
+  if (normalizedInput === undefined || isSentinelEmptyBottle(normalizedInput)) {
+    return invokeOutput;
+  }
+
+  return normalizedInput;
+};
+
 const canScheduleSelfIteration = (value) => {
   if (value === undefined) return false;
   if (isSentinelEmptyBottle(value)) return false;
@@ -451,6 +472,7 @@ const _leafloopyspell = {
           let loop_started_at_ms = undefined;
           let forever_timeout_subs = undefined;
           let self_iteration_idx = 0;
+          let latest_preprocessed_input = undefined;
           const self_iteration_input$ = new Subject();
 
           const clearForeverTimeout = () => {
@@ -505,6 +527,7 @@ const _leafloopyspell = {
               if (isPolicyDataTriggeredMode) loopydata_cache = [_data_in];
               else if (loopydata_cache.length === 0) loopydata_cache.push(_data_in);
             }
+            latest_preprocessed_input = _data_out;
             return _data_out;
           };
 
@@ -597,6 +620,11 @@ const _leafloopyspell = {
                 pre: preprocessfunc,
                 post: (_data) => {
                   idxcache += 1; // increment idx
+                  const resolvedInvokeOutput = resolveInvokeOutputFromExitlessNudge({
+                    invokeOutput: _data,
+                    lastInput: latest_preprocessed_input,
+                    refnode,
+                  });
                   const loop_timed_out = hasForeverTimedOut(loop_started_at_ms, foreverLoopConfig);
                   if (loop_timed_out) {
                     stopForeverLoop();
@@ -616,13 +644,13 @@ const _leafloopyspell = {
                     idxcache < effectiveLoopcount &&
                     numericSelfIterateModeEnabled
                   ) {
-                    scheduleNumericSelfIteration(_data);
+                    scheduleNumericSelfIteration(resolvedInvokeOutput);
                   }
 
                   const resolvedOutput = resolveLoopyPostOutput({
                     isBypass: is_bypass,
                     hasStreamLabel: "stream" in reduced_lambda_obj,
-                    invokeOutput: _data,
+                    invokeOutput: resolvedInvokeOutput,
                     loopydata_cache,
                     idxcache,
                     loopcount: effectiveLoopcount,
@@ -733,6 +761,7 @@ const _leafloopyspell = {
           let ctrl_in_cache = undefined;
           let self_iteration_idx = 0;
           let buffered_await_outputs = [];
+          let latest_preprocessed_input = undefined;
           const hasStreamLabel = "stream" in reduced_lambda_obj;
 
           const selfIterateInAwaitModeEnabled =
@@ -859,6 +888,7 @@ const _leafloopyspell = {
               if (isPolicyDataTriggeredMode) loopydata_cache = [_data_in];
               else if (loopydata_cache.length === 0) loopydata_cache.push(_data_in);
             }
+            latest_preprocessed_input = _data_out;
             return _data_out;
           };
 
@@ -925,10 +955,15 @@ const _leafloopyspell = {
                 pre: preprocessfunc,
                 post: (_data) => {
                   idxcache += 1; // increment idx
+                  const resolvedInvokeOutput = resolveInvokeOutputFromExitlessNudge({
+                    invokeOutput: _data,
+                    lastInput: latest_preprocessed_input,
+                    refnode,
+                  });
                   const resolvedOutput = resolveLoopyPostOutput({
                     isBypass: is_bypass,
                     hasStreamLabel,
-                    invokeOutput: _data,
+                    invokeOutput: resolvedInvokeOutput,
                     loopydata_cache,
                     idxcache,
                     loopcount,
