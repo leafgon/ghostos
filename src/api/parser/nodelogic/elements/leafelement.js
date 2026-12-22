@@ -210,9 +210,8 @@ const _leafelement = {
         nodelambda,
         contextuallambda,
       };
-      const _std_elements_props = initStdElementProps(element_data_cache, elementname);
-
       return (input$objArr, controlflow$obj) => {
+        const _std_elements_props = initStdElementProps(element_data_cache, elementname);
         if (refnode?.slice(0, 4) === "d1d2") console.log("start debugging refnode:", refnode);
         //const merged$obj = combineDataflows(refnode, flowinput$Arr);
         //const merged$obj = combineDataflows(refnode, flowinput$Arr, false, false, false, {provenance: "leafelement.js", refnode, etaTree: lambdactrl.gos.etaTree});// default to merging multiple streams

@@ -52,6 +52,7 @@ const getLargestCount = (dict) => {
 };
 
 const DEFAULT_FOREVER_TIMEOUT_MS = 60 * 1000;
+const LOOPY_LAMBDA_RESOLUTION_RETRY_DELAYS_MS = Object.freeze([5, 20, 60, 120, 240]);
 const FOREVER_LABEL_REGEX = /^forever(?::([0-9]*\.?[0-9]+)([smh]))?$/i;
 const FOREVER_LABEL_PREFIX_REGEX = /^forever(?:[:].*)?$/i;
 const AWAIT_LABEL_REGEX = /^await(?::([0-9]*\.?[0-9]+)([smh]))?$/i;
@@ -131,6 +132,63 @@ const ITERATION_BOTTLE_NAME = "iteration";
 const ITERATION_PROVENANCE_LABEL_KEY = "provenance";
 const EMPTY_SENTINEL_BNAMES = new Set(["empty", "empty_bottle"]);
 const SELF_ITERATE_NON_TRIGGER_BNAMES = new Set(["screenio"]);
+
+const waitForMs = (delayMs) =>
+  new Promise((resolvePromise) => {
+    setTimeout(resolvePromise, delayMs);
+  });
+
+const hasLeafspellLambdaSource = ({ nodelambda, etaTree } = {}) => {
+  if (!Array.isArray(nodelambda) || nodelambda.length === 0) return false;
+
+  return nodelambda.some((lambdaNodeRefnode) => {
+    try {
+      const lambdaNodeLogic =
+        etaTree?.leafgraph?.graph?.dataflow?.getNodeAttributes(lambdaNodeRefnode)?.leafnode?.data
+          ?.leaf?.logic;
+      return lambdaNodeLogic?.type === "leafspell";
+    } catch {
+      return false;
+    }
+  });
+};
+
+const resolveLoopyLambdaWithRetries = async ({
+  refnode,
+  nodelambda,
+  contextuallambda,
+  etaTree,
+  reducedLambdaObj,
+} = {}) => {
+  if (reducedLambdaObj && "_default" in reducedLambdaObj) return reducedLambdaObj;
+  if (!hasLeafspellLambdaSource({ nodelambda, etaTree })) {
+    return reducedLambdaObj ?? {};
+  }
+
+  let latestReducedLambda = reducedLambdaObj ?? {};
+
+  for (const retryDelayMs of LOOPY_LAMBDA_RESOLUTION_RETRY_DELAYS_MS) {
+    await waitForMs(retryDelayMs);
+    try {
+      const retriedReducedLambda = await etaReduceLambdaGraphs({
+        refnode,
+        nodelambda,
+        contextuallambda,
+        etaTree,
+      });
+      if (retriedReducedLambda !== undefined) {
+        latestReducedLambda = retriedReducedLambda;
+      }
+      if (retriedReducedLambda && "_default" in retriedReducedLambda) {
+        return retriedReducedLambda;
+      }
+    } catch {
+      // swallow retry errors and keep the last known lambda object for compatibility fallback
+    }
+  }
+
+  return latestReducedLambda;
+};
 
 const parseNonNegativeIntegerEnv = (rawValue, fallbackValue) => {
   if (rawValue === undefined || rawValue === null) return fallbackValue;
@@ -309,11 +367,18 @@ const _leafloopyspell = {
         );
       }
       if (["7b1f"].includes(refnode.slice(0, 4))) console.log("start debugging");
-      const reduced_lambda_obj = await etaReduceLambdaGraphs({
+      let reduced_lambda_obj = await etaReduceLambdaGraphs({
         refnode,
         nodelambda,
         contextuallambda,
         etaTree: lambdactrl.gos.etaTree,
+      });
+      reduced_lambda_obj = await resolveLoopyLambdaWithRetries({
+        refnode,
+        nodelambda,
+        contextuallambda,
+        etaTree: lambdactrl.gos.etaTree,
+        reducedLambdaObj: reduced_lambda_obj,
       });
       if (["7b1f"].includes(refnode.slice(0, 4))) console.log("start debugging");
 

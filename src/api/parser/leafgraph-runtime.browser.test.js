@@ -500,4 +500,54 @@ describe("LEAF graph runtime wrappers", () => {
       _content: { action: "first-before-ready" },
     });
   }, 15000);
+
+  it("refreshes html elementio runtime handles across repeated invocations", async () => {
+    const wait = (ms) =>
+      new Promise((resolvePromise) => {
+        setTimeout(resolvePromise, ms);
+      });
+
+    const leafio = {
+      getCurLEAFIOState: () => ({}),
+      getMasterSubsDir: () => ({}),
+      setNewLEAFIOState: () => true,
+      setLEAFIOCallback: () => {},
+      elementioLUT: {},
+    };
+
+    const leaflogic = await reducedLEAFGraph(buildHtmlMainGraph(), {
+      domain: "breezyforest",
+      appid: "main-graph-probe",
+      leafio,
+    });
+
+    const invokeOnce = async (topic) => {
+      const dataIn$ = new Subject();
+      const ctrlIn$ = new Subject();
+      const output$obj = leaflogic([{ _stream: dataIn$ }], {
+        _stream: ctrlIn$,
+        _config: {},
+      });
+
+      const ctrlSub = output$obj._control._stream.subscribe(() => {});
+      const dataSub = output$obj._stream.subscribe(() => {});
+
+      ctrlIn$.next({ _bname: "accio", _content: "ctrl_accio" });
+      dataIn$.next({ action: `render-${topic}`, topic });
+      await wait(120);
+
+      ctrlSub.unsubscribe();
+      dataSub.unsubscribe();
+    };
+
+    await invokeOnce("hero");
+    const firstHandle = leafio.elementioLUT["node-html"];
+    expect(firstHandle).toBeDefined();
+
+    await invokeOnce("cards");
+    const secondHandle = leafio.elementioLUT["node-html"];
+    expect(secondHandle).toBeDefined();
+
+    expect(secondHandle).not.toBe(firstHandle);
+  }, 15000);
 });
