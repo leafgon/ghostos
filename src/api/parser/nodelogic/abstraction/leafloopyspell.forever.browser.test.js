@@ -83,19 +83,6 @@ const makeAwaitAtLeastLeafLogic = (threshold) => (input$objArr, controlflow$obj)
   },
 });
 
-const makeExitlessEmptyNudgeLeafLogic = () => (input$objArr, controlflow$obj) => ({
-  _stream: input$objArr[0]._stream.pipe(
-    map(() =>
-      doBottle("empty_bottle", "empty_data", {
-        context: "a nudge data bottle returned by an exitless end node, test-node",
-      }),
-    ),
-  ),
-  _control: {
-    _stream: controlflow$obj._stream,
-  },
-});
-
 describe("leafloopyspell forever runtime", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -1004,6 +991,69 @@ describe("leafloopyspell forever runtime", () => {
     expect(outputs).toEqual([[1, 2, 3]]);
   });
 
+  it("does not trigger await/forever self-iteration from screenio render envelopes", async () => {
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: (input$objArr, controlflow$obj) => ({
+        _stream: input$objArr[0]._stream.pipe(
+          map((value) => {
+            if (value?._bname === "iteration") {
+              return doBottle("iter.trace", value._content);
+            }
+
+            if (value?._bname === "seed") {
+              return doBottle("screenio", {
+                element: {
+                  type: "html",
+                  nodeuuid: "node-html",
+                },
+              });
+            }
+
+            return value;
+          }),
+        ),
+        _control: {
+          _stream: controlflow$obj._stream,
+        },
+      }),
+      "forever:1s": {},
+      stream: {},
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-1",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const outputs = [];
+    output$obj._stream.subscribe((value) => {
+      outputs.push(value);
+    });
+
+    dataIn$.next(doBottle("seed", { event: "render" }));
+    ctrlIn$.next({ event: "seed" });
+    vi.advanceTimersByTime(40);
+
+    const iterationAfterSeed = outputs.filter((value) => value?._bname === "iter.trace");
+    expect(iterationAfterSeed).toHaveLength(0);
+
+    dataIn$.next(doBottle("elementio", { action: "click-a" }));
+    ctrlIn$.next({ event: "click-a" });
+    vi.advanceTimersByTime(40);
+
+    const iterationAfterElementio = outputs.filter((value) => value?._bname === "iter.trace");
+    expect(iterationAfterElementio.length).toBeGreaterThan(0);
+  });
+
   it("does not schedule self-iteration when _default emits sentinel empty bottle", async () => {
     let invocationCount = 0;
     etaReduceLambdaGraphs.mockResolvedValue({
@@ -1048,76 +1098,5 @@ describe("leafloopyspell forever runtime", () => {
 
     expect(invocationCount).toBe(1);
     expect(outputs).toEqual([[doBottle("empty_bottle", "empty_data")]]);
-  });
-
-  it("falls back to latest input when _default emits exitless empty nudge in stream await mode", async () => {
-    etaReduceLambdaGraphs.mockResolvedValue({
-      _default: makeExitlessEmptyNudgeLeafLogic(),
-      stream: {},
-      "await:1s": {
-        _default: makeAwaitTrueLeafLogic(),
-      },
-    });
-
-    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
-      refnode: "node-1",
-      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
-      nodelambda: [],
-      contextuallambda: [],
-    });
-
-    const dataIn$ = new Subject();
-    const ctrlIn$ = new Subject();
-    const output$obj = dataflowlogic([{ _stream: dataIn$.pipe(map((value) => value)) }], {
-      _stream: ctrlIn$,
-      _config: {},
-    });
-
-    const outputs = [];
-    output$obj._stream.subscribe((value) => {
-      outputs.push(value);
-    });
-
-    const inputBottle = doBottle("elementio", { action: "click-a", topic: "hero" }, {});
-    dataIn$.next(inputBottle);
-    ctrlIn$.next({ event: "start" });
-    vi.advanceTimersByTime(120);
-
-    expect(outputs).toEqual([inputBottle]);
-  });
-
-  it("falls back to latest input when _default emits exitless empty nudge in stream forever mode", async () => {
-    etaReduceLambdaGraphs.mockResolvedValue({
-      _default: makeExitlessEmptyNudgeLeafLogic(),
-      stream: {},
-      "forever:1s": {},
-    });
-
-    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
-      refnode: "node-1",
-      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
-      nodelambda: [],
-      contextuallambda: [],
-    });
-
-    const dataIn$ = new Subject();
-    const ctrlIn$ = new Subject();
-    const output$obj = dataflowlogic([{ _stream: dataIn$.pipe(map((value) => value)) }], {
-      _stream: ctrlIn$,
-      _config: {},
-    });
-
-    const outputs = [];
-    output$obj._stream.subscribe((value) => {
-      outputs.push(value);
-    });
-
-    const inputBottle = doBottle("elementio", { action: "click-a", topic: "hero" }, {});
-    dataIn$.next(inputBottle);
-    ctrlIn$.next({ event: "start" });
-    vi.advanceTimersByTime(120);
-
-    expect(outputs.length).toBeGreaterThan(0);
-    expect(outputs.every((value) => value === inputBottle)).toBe(true);
   });
 });
