@@ -710,6 +710,20 @@ const runScenario = async ({
   });
 
   try {
+    if (assertMode !== "default") {
+      const warmupEvent = makeElementioBottle({
+        action: "warmup",
+        topic: "warmup",
+        source: `local-replay/${label}/warmup`,
+      });
+      dataInput$.next(warmupEvent);
+      ctrlInput$.next(CTRL_ACCIO_BOTTLE);
+      await wait(waitGuardMs);
+      dataEvents.length = 0;
+      rawDataEvents.length = 0;
+      controlEvents.length = 0;
+    }
+
     const eventA = makeElementioBottle({
       action: "click-a",
       topic: "hero",
@@ -737,6 +751,14 @@ const runScenario = async ({
     dataInput$.next(eventC);
     ctrlInput$.next(CTRL_ACCIO_BOTTLE);
     await wait(waitGuardMs);
+
+    if (assertMode !== "default") {
+      const assertDeadlineMs = Date.now() + timeoutMs;
+      while (Date.now() < assertDeadlineMs) {
+        if (dataEvents.length >= 3 || rawDataEvents.length >= 3) break;
+        await wait(Math.min(20, assertDeadlineMs - Date.now()));
+      }
+    }
 
     const firstThree = dataEvents.slice(0, 3).map((entry) => entry.value);
     const firstThreeRawStream = rawDataEvents.slice(0, 3).map((entry) => entry.value);
