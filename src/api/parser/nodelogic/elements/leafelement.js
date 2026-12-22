@@ -631,7 +631,17 @@ const _leafelement = {
           ) {
             lambdactrl.gos.etaTree.leafio.elementioLUT = {};
           }
-          lambdactrl.gos.etaTree.leafio.elementioLUT[refnode] = _std_elements_props.elementio$;
+          const elementioRefnodes = Array.isArray(_std_elements_props?.elementioRefnodes)
+            ? _std_elements_props.elementioRefnodes.filter(
+                (_ref) => typeof _ref === "string" && _ref.length > 0,
+              )
+            : [];
+          const uniqueElementioRefnodes =
+            elementioRefnodes.length > 0 ? [...new Set(elementioRefnodes)] : [refnode];
+          uniqueElementioRefnodes.forEach((_elementioRefnode) => {
+            lambdactrl.gos.etaTree.leafio.elementioLUT[_elementioRefnode] =
+              _std_elements_props.elementio$;
+          });
         }
         const output$obj = driveDataflowByCtrlflow(
           {

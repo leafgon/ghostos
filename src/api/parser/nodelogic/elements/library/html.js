@@ -1,4 +1,12 @@
-import { Subject, BehaviorSubject, combineLatest, firstValueFrom, of, merge } from "rxjs";
+import {
+  Subject,
+  BehaviorSubject,
+  combineLatest,
+  firstValueFrom,
+  of,
+  merge,
+  Observable,
+} from "rxjs";
 import { switchMap, map, withLatestFrom, filter, take } from "rxjs/operators";
 import Handlebars from "handlebars";
 import { Buffer } from "buffer";
@@ -39,6 +47,10 @@ const initElementInterface = (_stream_cache) => {
   const template_parse_sync$ = new Subject();
   const pendingElementioInputs = [];
   let isElementioRuntimeReady = false;
+  const runtimeElementRef =
+    typeof globalThis?.crypto?.randomUUID === "function"
+      ? globalThis.crypto.randomUUID()
+      : `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}`;
 
   const queueOrEmitElementio = (payload) => {
     if (payload === undefined) return;
@@ -259,13 +271,6 @@ const initElementInterface = (_stream_cache) => {
       //withLatestFrom(template$obj._stream),
       withLatestFrom(...input$objArr.map((_input$obj) => _input$obj._stream)),
       switchMap((_combined_in) => {
-        if (!isElementioRuntimeReady) {
-          isElementioRuntimeReady = true;
-          setTimeout(() => {
-            flushPendingElementioInputs();
-          }, 1);
-        }
-
         const relay_ctrl$ = new BehaviorSubject(_combined_in[0]);
         const relay_data$ = new BehaviorSubject(_combined_in[1]);
         const relay_input$ = merge(relay_data$, elementioInput$);
@@ -276,7 +281,23 @@ const initElementInterface = (_stream_cache) => {
               map(() => true),
             );
 
-        return template_ready$.pipe(switchMap(() => combineLatest(relay_ctrl$, relay_input$)));
+        return template_ready$.pipe(
+          switchMap(
+            () =>
+              new Observable((subscriber) => {
+                const combinedSub = combineLatest(relay_ctrl$, relay_input$).subscribe(subscriber);
+                if (!isElementioRuntimeReady) {
+                  isElementioRuntimeReady = true;
+                }
+                setTimeout(() => {
+                  flushPendingElementioInputs();
+                }, 0);
+                return () => {
+                  combinedSub.unsubscribe();
+                };
+              }),
+          ),
+        );
       }),
       map((_combined_in) => {
         const _template_fn = _stream_cache[ElemCacheKeyLUT.html.TEMPLATE];
@@ -295,7 +316,8 @@ const initElementInterface = (_stream_cache) => {
           const node_output = formatElementFlowdata(
             {
               element: {
-                nodeuuid: _stream_cache[ElemCacheKeyLUT.REFNODE],
+                nodeuuid: runtimeElementRef,
+                leafnodeuuid: _stream_cache[ElemCacheKeyLUT.REFNODE],
                 type: "html",
                 componentdata: {
                   //etaTree: lambdactrl.gos.etaTree,
@@ -343,6 +365,7 @@ const initElementInterface = (_stream_cache) => {
 
   return {
     elementio$: elementioIngress$,
+    elementioRefnodes: [_stream_cache[ElemCacheKeyLUT.REFNODE], runtimeElementRef],
     leaflogic: _leaflogic,
     datalogic: {
       pre: _datalogic_pre,

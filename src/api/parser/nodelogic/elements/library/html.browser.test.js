@@ -50,7 +50,7 @@ const initHtmlFlow = () => {
     },
   );
 
-  return { output$obj, datainput$, ctrlinput$ };
+  return { output$obj, datainput$, ctrlinput$, htmlProps };
 };
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -134,6 +134,35 @@ describe("html leafelement", () => {
           _bname: "card.open",
         },
       });
+    } finally {
+      ctrlSub.unsubscribe();
+    }
+  });
+
+  it("buffers first elementio ingress emitted before template readiness and replays in order", async () => {
+    const { output$obj, datainput$, ctrlinput$, htmlProps } = initHtmlFlow();
+    const ctrlSub = output$obj._control._stream.subscribe(() => {});
+
+    try {
+      const outputs = [];
+      output$obj._stream.subscribe((value) => {
+        outputs.push(value);
+      });
+
+      datainput$.next(doBottle("menu", { topic: "hero" }));
+      ctrlinput$.next({ _bname: "accio", _content: "ctrl_accio" });
+
+      htmlProps.elementio$.next(doBottle("elementio", { action: "first" }));
+      await wait(5);
+      htmlProps.elementio$.next(doBottle("elementio", { action: "second" }));
+
+      await wait(200);
+
+      const elementioOutputs = outputs.filter((value) => value?._bname === "elementio");
+      expect(outputs[0]?._bname).toBe("screenio");
+      expect(elementioOutputs).toHaveLength(2);
+      expect(elementioOutputs[0]?._content?.action).toBe("first");
+      expect(elementioOutputs[1]?._content?.action).toBe("second");
     } finally {
       ctrlSub.unsubscribe();
     }
