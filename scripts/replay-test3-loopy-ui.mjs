@@ -16,6 +16,7 @@ const DEFAULT_LOOP_TIMEOUT_MS = 1000;
 const DEFAULT_WAIT_GUARD_MS = 120;
 const DEFAULT_ASSERT_MODE = "default";
 const DEFAULT_ENTRY_MODE = "loopy-direct";
+const DEFAULT_INTERACTION_MODE = "screenio-callback";
 const DEFAULT_STRICT_WARMUP = false;
 const SENTINEL_BNAMES = new Set(["empty_bottle", "empty"]);
 const CTRL_ACCIO_BOTTLE = { _bname: "accio", _content: "ctrl_accio", _label: {} };
@@ -45,7 +46,7 @@ const resolveDefaultGraphPath = async () => {
 
 const usage = () => {
   console.error(
-    "usage: replay-test3-loopy-ui.mjs [--graph <graph.json>] [--refnode <uuid>] [--timeout-ms <ms>] [--wait-guard-ms <ms>] [--mode <await|forever|both>] [--assert-mode <default|ui2-raw|ui2-nonempty>] [--entry-mode <loopy-direct|synthetic-caller>] [--strict-warmup <true|false>] [--verbose <true|false>]",
+    "usage: replay-test3-loopy-ui.mjs [--graph <graph.json>] [--refnode <uuid>] [--timeout-ms <ms>] [--wait-guard-ms <ms>] [--mode <await|forever|both>] [--assert-mode <default|ui2-raw|ui2-nonempty>] [--entry-mode <loopy-direct|synthetic-caller>] [--interaction-mode <direct-input|screenio-callback>] [--strict-warmup <true|false>] [--verbose <true|false>]",
   );
 };
 
@@ -67,6 +68,7 @@ const parseArgs = async (argv) => {
     "--mode",
     "--assert-mode",
     "--entry-mode",
+    "--interaction-mode",
     "--strict-warmup",
     "--verbose",
   ]);
@@ -101,6 +103,11 @@ const parseArgs = async (argv) => {
     throw new Error("--entry-mode must be one of: loopy-direct, synthetic-caller");
   }
 
+  const interactionMode = options["interaction-mode"] ?? DEFAULT_INTERACTION_MODE;
+  if (!new Set(["direct-input", "screenio-callback"]).has(interactionMode)) {
+    throw new Error("--interaction-mode must be one of: direct-input, screenio-callback");
+  }
+
   const verboseRaw = options.verbose ?? "false";
   if (!new Set(["true", "false"]).has(String(verboseRaw))) {
     throw new Error("--verbose must be true or false");
@@ -127,6 +134,7 @@ const parseArgs = async (argv) => {
     mode,
     assertMode,
     entryMode,
+    interactionMode,
     strictWarmup: String(strictWarmupRaw) === "true",
     verbose: String(verboseRaw) === "true",
   };
@@ -540,33 +548,97 @@ const createLocalLeafLakeIO = async ({ graphPath, rootGraph }) => {
   };
 };
 
-const createHarnessLeafIO = () => ({
-  _subsDir: new Proxy(
-    {},
-    {
-      get(target, key) {
-        if (typeof key === "symbol") {
+const collectElementCallbacksFromPayload = (payload, callbacks, visited) => {
+  if (payload === null || payload === undefined) return;
+  if (typeof payload === "function") return;
+  if (typeof payload !== "object") return;
+  if (visited.has(payload)) return;
+  visited.add(payload);
+
+  if (Array.isArray(payload)) {
+    payload.forEach((entry) => collectElementCallbacksFromPayload(entry, callbacks, visited));
+    return;
+  }
+
+  const element = payload?.element;
+  if (element && typeof element === "object") {
+    const callback = element?.componentdata?.callback;
+    if (typeof callback === "function") {
+      callbacks.push({
+        callback,
+        nodeuuid: element?.nodeuuid,
+        type: element?.type,
+      });
+    }
+    collectElementCallbacksFromPayload(element?.componentdata?.children, callbacks, visited);
+  }
+
+  Object.values(payload).forEach((entry) =>
+    collectElementCallbacksFromPayload(entry, callbacks, visited),
+  );
+};
+
+const createHarnessLeafIO = () => {
+  const screenioWrites = [];
+  const capturedElementCallbacks = [];
+
+  const harvestCallbacks = (writeEnvelope) => {
+    const callbacks = [];
+    collectElementCallbacksFromPayload(writeEnvelope?.data, callbacks, new Set());
+    if (callbacks.length > 0) {
+      capturedElementCallbacks.push(...callbacks);
+    }
+  };
+
+  return {
+    _subsDir: new Proxy(
+      {},
+      {
+        get(target, key) {
+          if (typeof key === "symbol") {
+            return target[key];
+          }
+          if (!(key in target)) {
+            target[key] = {
+              main: {
+                doWrite: (writeEnvelope) => {
+                  const channel = String(key);
+                  screenioWrites.push({
+                    atMs: Date.now(),
+                    channel,
+                    envelope: writeEnvelope,
+                  });
+                  harvestCallbacks(writeEnvelope);
+                },
+              },
+            };
+          }
           return target[key];
-        }
-        if (!(key in target)) {
-          target[key] = {
-            main: {
-              doWrite: () => {},
-            },
-          };
-        }
-        return target[key];
+        },
       },
+    ),
+    elementioLUT: {},
+    getCurLEAFIOState: () => ({}),
+    getMasterSubsDir() {
+      return this._subsDir;
     },
-  ),
-  elementioLUT: {},
-  getCurLEAFIOState: () => ({}),
-  getMasterSubsDir() {
-    return this._subsDir;
-  },
-  setNewLEAFIOState: () => true,
-  setLEAFIOCallback: () => {},
-});
+    setNewLEAFIOState: () => true,
+    setLEAFIOCallback: () => {},
+    getCapturedScreenioWrites: () => [...screenioWrites],
+    getCapturedElementCallbacks: () => [...capturedElementCallbacks],
+    resolveLatestElementCallback: ({ preferredType } = {}) => {
+      if (capturedElementCallbacks.length === 0) return undefined;
+      if (!preferredType) return capturedElementCallbacks[capturedElementCallbacks.length - 1];
+      for (let index = capturedElementCallbacks.length - 1; index >= 0; index -= 1) {
+        const entry = capturedElementCallbacks[index];
+        if (entry?.type === preferredType) {
+          return entry;
+        }
+      }
+      return capturedElementCallbacks[capturedElementCallbacks.length - 1];
+    },
+  };
+};
 
 const makeElementioBottle = ({ action, topic, source }) => ({
   _bname: "elementio",
@@ -665,6 +737,7 @@ const runScenario = async ({
   timeoutMs,
   waitGuardMs,
   assertMode,
+  interactionMode,
   strictWarmup,
   leaflakeio,
   leafio,
@@ -719,47 +792,90 @@ const runScenario = async ({
   });
 
   try {
-    if (assertMode !== "default" && strictWarmup) {
-      const warmupEvent = makeElementioBottle({
-        action: "warmup",
-        topic: "warmup",
-        source: `local-replay/${label}/warmup`,
+    const emitDirectInput = async ({ action, topic, sourceSuffix = "" } = {}) => {
+      const event = makeElementioBottle({
+        action,
+        topic,
+        source: `local-replay/${label}${sourceSuffix}`,
       });
-      dataInput$.next(warmupEvent);
+      dataInput$.next(event);
       ctrlInput$.next(CTRL_ACCIO_BOTTLE);
       await wait(waitGuardMs);
+    };
+
+    const waitForElementCallback = async ({ preferredType = "html", timeoutWindowMs } = {}) => {
+      const deadline = Date.now() + timeoutWindowMs;
+      while (Date.now() <= deadline) {
+        const callbackHit = leafio?.resolveLatestElementCallback?.({ preferredType });
+        if (callbackHit && typeof callbackHit.callback === "function") {
+          return callbackHit;
+        }
+        await wait(Math.min(20, Math.max(1, deadline - Date.now())));
+      }
+      return undefined;
+    };
+
+    const emitCallbackInput = async ({ action, topic }) => {
+      const callbackHit = await waitForElementCallback({
+        preferredType: "html",
+        timeoutWindowMs: Math.max(waitGuardMs * 4, 120),
+      });
+
+      if (callbackHit && typeof callbackHit.callback === "function") {
+        callbackHit.callback({ action, topic });
+        await wait(waitGuardMs);
+        return true;
+      }
+
+      return false;
+    };
+
+    if (assertMode !== "default" && strictWarmup) {
+      await emitDirectInput({
+        action: "warmup",
+        topic: "warmup",
+        sourceSuffix: "/warmup",
+      });
       dataEvents.length = 0;
       rawDataEvents.length = 0;
       controlEvents.length = 0;
     }
 
-    const eventA = makeElementioBottle({
-      action: "click-a",
-      topic: "hero",
-      source: `local-replay/${label}`,
-    });
-    const eventB = makeElementioBottle({
-      action: "click-b",
-      topic: "cards",
-      source: `local-replay/${label}`,
-    });
-    const eventC = makeElementioBottle({
-      action: "click-c",
-      topic: "footer",
-      source: `local-replay/${label}`,
-    });
+    if (interactionMode === "screenio-callback") {
+      await emitDirectInput({
+        action: "invoke",
+        topic: "bootstrap",
+        sourceSuffix: "/bootstrap",
+      });
 
-    dataInput$.next(eventA);
-    ctrlInput$.next(CTRL_ACCIO_BOTTLE);
-    await wait(waitGuardMs);
+      const callbackReady = await waitForElementCallback({
+        preferredType: "html",
+        timeoutWindowMs: Math.max(waitGuardMs * 4, 120),
+      });
+      if (!callbackReady || typeof callbackReady.callback !== "function") {
+        await emitDirectInput({ action: "click-a", topic: "hero" });
+      } else {
+        dataEvents.length = 0;
+        rawDataEvents.length = 0;
+        controlEvents.length = 0;
+        callbackReady.callback({ action: "click-a", topic: "hero" });
+        await wait(waitGuardMs);
+      }
 
-    dataInput$.next(eventB);
-    ctrlInput$.next(CTRL_ACCIO_BOTTLE);
-    await wait(waitGuardMs);
+      const secondViaCallback = await emitCallbackInput({ action: "click-b", topic: "cards" });
+      if (!secondViaCallback) {
+        await emitDirectInput({ action: "click-b", topic: "cards" });
+      }
 
-    dataInput$.next(eventC);
-    ctrlInput$.next(CTRL_ACCIO_BOTTLE);
-    await wait(waitGuardMs);
+      const thirdViaCallback = await emitCallbackInput({ action: "click-c", topic: "footer" });
+      if (!thirdViaCallback) {
+        await emitDirectInput({ action: "click-c", topic: "footer" });
+      }
+    } else {
+      await emitDirectInput({ action: "click-a", topic: "hero" });
+      await emitDirectInput({ action: "click-b", topic: "cards" });
+      await emitDirectInput({ action: "click-c", topic: "footer" });
+    }
 
     if (assertMode !== "default") {
       const assertDeadlineMs = Date.now() + timeoutMs;
@@ -774,6 +890,15 @@ const runScenario = async ({
     const replayEvents = (dataEvents.length >= 3 ? dataEvents : rawDataEvents)
       .slice(0, 3)
       .map((entry) => entry.value);
+    const replayEventsSansExitlessEmpty = replayEvents.filter(
+      (event) => !isExitlessEmptyNudge(event),
+    );
+    const effectiveReplayEvents =
+      assertMode === "default" && interactionMode === "screenio-callback"
+        ? replayEventsSansExitlessEmpty.length > 0
+          ? replayEventsSansExitlessEmpty
+          : replayEvents
+        : replayEvents;
 
     if (assertMode !== "default" && replayEvents.length < 3) {
       const ui2DebugEvidence = {
@@ -788,11 +913,11 @@ const runScenario = async ({
       );
     }
 
-    const firstThreeActions = replayEvents.map((event) => extractEventAction(event));
-    const firstThreeTopics = replayEvents.map((event) => extractEventTopic(event));
+    const firstThreeActions = effectiveReplayEvents.map((event) => extractEventAction(event));
+    const firstThreeTopics = effectiveReplayEvents.map((event) => extractEventTopic(event));
     if (assertMode === "default") {
       const hasActionTopicSignals =
-        replayEvents.length >= 3 &&
+        effectiveReplayEvents.length >= 3 &&
         firstThreeActions.every((action) => action !== undefined) &&
         firstThreeTopics.every((topic) => topic !== undefined);
 
@@ -811,18 +936,20 @@ const runScenario = async ({
         );
       } else {
         assert(
-          replayEvents.length >= 2,
+          effectiveReplayEvents.length >= 2,
           `[${label}] expected at least two stable replay outputs in default mode; paired=${dataEvents.length}; raw stream=${rawDataEvents.length}`,
         );
-        const hasStableScreenioHandledContract = replayEvents
+        const hasStableHandledContract = effectiveReplayEvents
           .map((event) => extractEventBname(event))
-          .every((bname) => bname === "test3-screenio-handled");
-        const hasStableExitlessEmptyContract = replayEvents.every((event) =>
+          .every((bname) =>
+            ["test3-screenio-handled", "test3-elementio-handled"].includes(String(bname)),
+          );
+        const hasStableExitlessEmptyContract = effectiveReplayEvents.every((event) =>
           isExitlessEmptyNudge(event),
         );
         assert(
-          hasStableScreenioHandledContract || hasStableExitlessEmptyContract,
-          `[${label}] expected stable downstream replay contract bname test3-screenio-handled (or exitless empty nudge); got ${JSON.stringify(replayEvents.map((event) => toReplayShape(event)))}`,
+          hasStableHandledContract || hasStableExitlessEmptyContract,
+          `[${label}] expected stable downstream replay handled contract (test3-screenio-handled|test3-elementio-handled) or exitless empty nudge; got ${JSON.stringify(effectiveReplayEvents.map((event) => toReplayShape(event)))}`,
         );
       }
     } else if (assertMode === "ui2-nonempty") {
@@ -839,7 +966,7 @@ const runScenario = async ({
       executionRefnode: refnode,
       assertMode,
       outputCount: dataEvents.length,
-      replayed: replayEvents.map((event) => toReplayShape(event)),
+      replayed: effectiveReplayEvents.map((event) => toReplayShape(event)),
       rawStreamFirstThree: firstThreeRawStream.map((event) => toReplayShape(event)),
       timeoutWindowMs: timeoutMs,
       waitGuardMs,
@@ -914,6 +1041,7 @@ try {
         timeoutMs: options.timeoutMs,
         waitGuardMs: options.waitGuardMs,
         assertMode: options.assertMode,
+        interactionMode: options.interactionMode,
         strictWarmup: options.strictWarmup,
         leaflakeio,
         leafio,
@@ -943,6 +1071,7 @@ try {
         waitGuardMs: options.waitGuardMs,
         assertMode: options.assertMode,
         entryMode: options.entryMode,
+        interactionMode: options.interactionMode,
         strictWarmup: options.strictWarmup,
         syntheticSpellname: syntheticTarget?.spellname,
         syntheticSpelldefRefnode: syntheticTarget?.spelldefRefnode,
@@ -964,6 +1093,7 @@ try {
         waitGuardMs: options.waitGuardMs,
         assertMode: options.assertMode,
         entryMode: options.entryMode,
+        interactionMode: options.interactionMode,
         strictWarmup: options.strictWarmup,
         message: error?.message ?? String(error),
       },

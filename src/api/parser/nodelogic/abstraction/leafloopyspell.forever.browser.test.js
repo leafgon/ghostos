@@ -10,14 +10,22 @@ vi.mock("../../eta.js", () => ({
 import { etaReduceLambdaGraphs } from "../../eta.js";
 import { _leafloopyspell } from "./leafloopyspell.js";
 
-const createLambdaCtrl = () => ({
+const createLambdaCtrl = (nodeTypeByRefnode = {}) => ({
   gos: {
     etaTree: {
       leafgraph: {
         graph: {
           dataflow: {
-            getNodeAttributes: () => ({
-              leafnode: { data: { leaf: { logic: { type: "leafloopyspell" } } } },
+            getNodeAttributes: (refnode = "") => ({
+              leafnode: {
+                data: {
+                  leaf: {
+                    logic: {
+                      type: nodeTypeByRefnode[refnode] ?? "leafloopyspell",
+                    },
+                  },
+                },
+              },
             }),
           },
         },
@@ -92,6 +100,53 @@ describe("leafloopyspell forever runtime", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it("retries lambda reduction when first cold-start pass misses _default for leafspell sources", async () => {
+    etaReduceLambdaGraphs
+      .mockResolvedValueOnce({
+        "forever:1s": {},
+      })
+      .mockResolvedValueOnce({
+        _default: makeIdentityLeafLogic(),
+        "forever:1s": {},
+      });
+
+    const dataflowLogicPromise = _leafloopyspell.dataflow(
+      createLambdaCtrl({
+        "lambda-leafspell-source": "leafspell",
+      }),
+    )({
+      refnode: "node-1",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: ["lambda-leafspell-source"],
+      contextuallambda: [],
+    });
+
+    await vi.advanceTimersByTimeAsync(5);
+    const dataflowlogic = await dataflowLogicPromise;
+    expect(etaReduceLambdaGraphs).toHaveBeenCalledTimes(2);
+
+    const dataIn$ = new ReplaySubject(1);
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$.pipe(map((value) => value)) }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const outputs = [];
+    output$obj._stream.subscribe((value) => {
+      outputs.push(value);
+    });
+
+    dataIn$.next("one");
+    ctrlIn$.next({ event: "one" });
+    vi.advanceTimersByTime(10);
+
+    expect(outputs).toEqual([]);
+
+    vi.advanceTimersByTime(1200);
+    expect(outputs).toEqual([["one"]]);
   });
 
   it("buffers incoming forever events and emits once on timeout", async () => {

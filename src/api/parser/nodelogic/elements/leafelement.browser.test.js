@@ -2,6 +2,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Subject } from "rxjs";
 import { map, withLatestFrom } from "rxjs/operators";
 
+const initStdElementPropsMock = vi.hoisted(() =>
+  vi.fn(() => ({
+    elementio$: new Subject(),
+    leaflogic: (input$objArr, controlflow$obj) => ({
+      _stream: input$objArr[0]._stream,
+      _control: {
+        _stream: controlflow$obj._stream,
+      },
+    }),
+    datalogic: {
+      pre: (_data) => _data,
+      post: (_data) => _data,
+    },
+  })),
+);
+
 vi.mock("../../eta.js", () => ({
   etaReduceLambdaGraphs: vi.fn(),
 }));
@@ -16,19 +32,7 @@ vi.mock("./library/index.js", () => {
       DOMAIN: "_domain",
       APPID: "_appid",
     },
-    initStdElementProps: () => ({
-      elementio$: null,
-      leaflogic: (input$objArr, controlflow$obj) => ({
-        _stream: input$objArr[0]._stream,
-        _control: {
-          _stream: controlflow$obj._stream,
-        },
-      }),
-      datalogic: {
-        pre: (_data) => _data,
-        post: (_data) => _data,
-      },
-    }),
+    initStdElementProps: initStdElementPropsMock,
   };
 });
 
@@ -60,11 +64,50 @@ describe("leafelement runtime trigger policy", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     etaReduceLambdaGraphs.mockResolvedValue({});
+    initStdElementPropsMock.mockClear();
   });
 
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it("creates fresh element adapter runtime per invocation", async () => {
+    const lambdactrl = createLambdaCtrl();
+    const dataflowlogic = await _leafelement.dataflow(lambdactrl)({
+      refnode: "element-node",
+      refnodedata: {
+        leaf: {
+          logic: {
+            type: "leafelement",
+            args: { elementname: "html" },
+          },
+        },
+      },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const mockCallCountBeforeInvocations = initStdElementPropsMock.mock.calls.length;
+
+    dataflowlogic([{ _stream: new Subject() }], {
+      _stream: new Subject(),
+      _config: {},
+    });
+
+    const firstElementioHandle = lambdactrl.gos.etaTree.leafio.elementioLUT["element-node"];
+
+    dataflowlogic([{ _stream: new Subject() }], {
+      _stream: new Subject(),
+      _config: {},
+    });
+
+    const secondElementioHandle = lambdactrl.gos.etaTree.leafio.elementioLUT["element-node"];
+
+    expect(initStdElementPropsMock.mock.calls.length - mockCallCountBeforeInvocations).toBe(2);
+    expect(firstElementioHandle).toBeDefined();
+    expect(secondElementioHandle).toBeDefined();
+    expect(secondElementioHandle).not.toBe(firstElementioHandle);
   });
 
   it("suppresses control-only stale replay when leafelement:html is opted into policy mode", async () => {
