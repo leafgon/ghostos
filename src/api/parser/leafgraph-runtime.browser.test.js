@@ -308,11 +308,13 @@ describe("LEAF graph runtime wrappers", () => {
       _bname: "screenio",
       _content: {
         element: {
-          nodeuuid: "node-html",
+          leafnodeuuid: "node-html",
           type: "html",
         },
       },
     });
+    expect(typeof output?._content?.element?.nodeuuid).toBe("string");
+    expect(output?._content?.element?.nodeuuid.length).toBeGreaterThan(0);
   }, 15000);
 
   it("provides default screen writer channels to avoid first-call screenio crashes", async () => {
@@ -549,5 +551,98 @@ describe("LEAF graph runtime wrappers", () => {
     expect(secondHandle).toBeDefined();
 
     expect(secondHandle).not.toBe(firstHandle);
+  }, 15000);
+
+  it("isolates concurrent html elementio streams by runtime nodeuuid", async () => {
+    const wait = (ms) =>
+      new Promise((resolvePromise) => {
+        setTimeout(resolvePromise, ms);
+      });
+
+    const leafio = {
+      getCurLEAFIOState: () => ({}),
+      getMasterSubsDir: () => ({}),
+      setNewLEAFIOState: () => true,
+      setLEAFIOCallback: () => {},
+      elementioLUT: {},
+    };
+
+    const leaflogic = await reducedLEAFGraph(buildHtmlMainGraph(), {
+      domain: "breezyforest",
+      appid: "main-graph-probe",
+      leafio,
+    });
+
+    const runRuntime = () => {
+      const dataIn$ = new Subject();
+      const ctrlIn$ = new Subject();
+      const output$obj = leaflogic([{ _stream: dataIn$ }], {
+        _stream: ctrlIn$,
+        _config: {
+          featureFlags: {
+            enableTriggerPolicy: true,
+            defaultTriggerMode: "legacy",
+            dataTriggeredTargets: ["leafelement:html"],
+          },
+        },
+      });
+
+      const rawOutputs = [];
+      const pairedOutputs = [];
+
+      output$obj._stream.subscribe((value) => {
+        rawOutputs.push(value);
+      });
+      output$obj._control._stream
+        .pipe(
+          withLatestFrom(output$obj._stream),
+          map(([_ctrl, dataOut]) => dataOut),
+        )
+        .subscribe((value) => {
+          pairedOutputs.push(value);
+        });
+
+      return {
+        dataIn$,
+        ctrlIn$,
+        rawOutputs,
+        pairedOutputs,
+      };
+    };
+
+    const runtimeA = runRuntime();
+    const runtimeB = runRuntime();
+
+    runtimeA.ctrlIn$.next({ _bname: "accio", _content: "ctrl_accio" });
+    runtimeA.dataIn$.next({ action: "render-a", topic: "hero" });
+    await wait(120);
+
+    runtimeB.ctrlIn$.next({ _bname: "accio", _content: "ctrl_accio" });
+    runtimeB.dataIn$.next({ action: "render-b", topic: "cards" });
+    await wait(120);
+
+    const runtimeANodeuuid = runtimeA.rawOutputs[0]?._content?.element?.nodeuuid;
+    const runtimeBNodeuuid = runtimeB.rawOutputs[0]?._content?.element?.nodeuuid;
+
+    expect(typeof runtimeANodeuuid).toBe("string");
+    expect(typeof runtimeBNodeuuid).toBe("string");
+    expect(runtimeANodeuuid).not.toBe(runtimeBNodeuuid);
+    expect(leafio.elementioLUT[runtimeANodeuuid]).toBeDefined();
+    expect(leafio.elementioLUT[runtimeBNodeuuid]).toBeDefined();
+
+    leafio.elementioLUT[runtimeANodeuuid].next(doBottle("elementio", { action: "a-only" }));
+    await wait(80);
+    leafio.elementioLUT[runtimeBNodeuuid].next(doBottle("elementio", { action: "b-only" }));
+    await wait(80);
+
+    const runtimeAActions = runtimeA.pairedOutputs
+      .filter((value) => value?._bname === "elementio")
+      .map((value) => value?._content?.action);
+    const runtimeBActions = runtimeB.pairedOutputs
+      .filter((value) => value?._bname === "elementio")
+      .map((value) => value?._content?.action);
+
+    expect(runtimeAActions).toEqual(["a-only"]);
+    expect(runtimeBActions).toEqual(["b-only"]);
   }, 15000);
 });
