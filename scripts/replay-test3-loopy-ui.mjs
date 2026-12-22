@@ -16,6 +16,7 @@ const DEFAULT_LOOP_TIMEOUT_MS = 1000;
 const DEFAULT_WAIT_GUARD_MS = 120;
 const DEFAULT_ASSERT_MODE = "default";
 const DEFAULT_ENTRY_MODE = "loopy-direct";
+const DEFAULT_STRICT_WARMUP = false;
 const SENTINEL_BNAMES = new Set(["empty_bottle", "empty"]);
 const CTRL_ACCIO_BOTTLE = { _bname: "accio", _content: "ctrl_accio", _label: {} };
 
@@ -44,7 +45,7 @@ const resolveDefaultGraphPath = async () => {
 
 const usage = () => {
   console.error(
-    "usage: replay-test3-loopy-ui.mjs [--graph <graph.json>] [--refnode <uuid>] [--timeout-ms <ms>] [--wait-guard-ms <ms>] [--mode <await|forever|both>] [--assert-mode <default|ui2-raw|ui2-nonempty>] [--entry-mode <loopy-direct|synthetic-caller>] [--verbose <true|false>]",
+    "usage: replay-test3-loopy-ui.mjs [--graph <graph.json>] [--refnode <uuid>] [--timeout-ms <ms>] [--wait-guard-ms <ms>] [--mode <await|forever|both>] [--assert-mode <default|ui2-raw|ui2-nonempty>] [--entry-mode <loopy-direct|synthetic-caller>] [--strict-warmup <true|false>] [--verbose <true|false>]",
   );
 };
 
@@ -66,6 +67,7 @@ const parseArgs = async (argv) => {
     "--mode",
     "--assert-mode",
     "--entry-mode",
+    "--strict-warmup",
     "--verbose",
   ]);
 
@@ -104,6 +106,11 @@ const parseArgs = async (argv) => {
     throw new Error("--verbose must be true or false");
   }
 
+  const strictWarmupRaw = options["strict-warmup"] ?? `${DEFAULT_STRICT_WARMUP}`;
+  if (!new Set(["true", "false"]).has(String(strictWarmupRaw))) {
+    throw new Error("--strict-warmup must be true or false");
+  }
+
   const resolvedDefaultGraphPath = await resolveDefaultGraphPath();
 
   return {
@@ -120,6 +127,7 @@ const parseArgs = async (argv) => {
     mode,
     assertMode,
     entryMode,
+    strictWarmup: String(strictWarmupRaw) === "true",
     verbose: String(verboseRaw) === "true",
   };
 };
@@ -657,6 +665,7 @@ const runScenario = async ({
   timeoutMs,
   waitGuardMs,
   assertMode,
+  strictWarmup,
   leaflakeio,
   leafio,
   useComponentReduction = true,
@@ -710,7 +719,7 @@ const runScenario = async ({
   });
 
   try {
-    if (assertMode !== "default") {
+    if (assertMode !== "default" && strictWarmup) {
       const warmupEvent = makeElementioBottle({
         action: "warmup",
         topic: "warmup",
@@ -905,6 +914,7 @@ try {
         timeoutMs: options.timeoutMs,
         waitGuardMs: options.waitGuardMs,
         assertMode: options.assertMode,
+        strictWarmup: options.strictWarmup,
         leaflakeio,
         leafio,
         useComponentReduction: options.entryMode !== "synthetic-caller",
@@ -933,6 +943,7 @@ try {
         waitGuardMs: options.waitGuardMs,
         assertMode: options.assertMode,
         entryMode: options.entryMode,
+        strictWarmup: options.strictWarmup,
         syntheticSpellname: syntheticTarget?.spellname,
         syntheticSpelldefRefnode: syntheticTarget?.spelldefRefnode,
         results,
@@ -953,6 +964,7 @@ try {
         waitGuardMs: options.waitGuardMs,
         assertMode: options.assertMode,
         entryMode: options.entryMode,
+        strictWarmup: options.strictWarmup,
         message: error?.message ?? String(error),
       },
       null,

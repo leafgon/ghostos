@@ -1085,4 +1085,39 @@ describe("leafloopyspell forever runtime", () => {
 
     expect(outputs).toEqual([inputBottle]);
   });
+
+  it("falls back to latest input when _default emits exitless empty nudge in stream forever mode", async () => {
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: makeExitlessEmptyNudgeLeafLogic(),
+      stream: {},
+      "forever:1s": {},
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-1",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$.pipe(map((value) => value)) }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const outputs = [];
+    output$obj._stream.subscribe((value) => {
+      outputs.push(value);
+    });
+
+    const inputBottle = doBottle("elementio", { action: "click-a", topic: "hero" }, {});
+    dataIn$.next(inputBottle);
+    ctrlIn$.next({ event: "start" });
+    vi.advanceTimersByTime(120);
+
+    expect(outputs.length).toBeGreaterThan(0);
+    expect(outputs.every((value) => value === inputBottle)).toBe(true);
+  });
 });
