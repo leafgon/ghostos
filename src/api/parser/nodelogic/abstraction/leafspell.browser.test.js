@@ -1334,4 +1334,54 @@ describe("leafspell runtime trigger policy", () => {
     const emittedActions = downstream.map((value) => value?.action);
     expect(emittedActions).toEqual(["click-a", "click-b"]);
   });
+
+  it("emits first policy dataplane output even when only _stream is subscribed", async () => {
+    const passThroughSpell = {
+      _default: ([inputObj], controlflowObj) => ({
+        _stream: inputObj._stream,
+        _control: controlflowObj,
+      }),
+    };
+
+    const lambdactrl = createGenericRuntimeSpellLambdaCtrl();
+    lambdactrl.gos.etaTree.lookupLEAFNodeMethods = vi.fn(async () => passThroughSpell);
+
+    const dataflowlogic = await _leafspell.dataflow(lambdactrl)({
+      refnode: "spell-node",
+      refnodedata: {
+        leaf: {
+          logic: {
+            type: "leafspell",
+            args: { spellname: "{*}" },
+          },
+        },
+      },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {
+        featureFlags: {
+          enableTriggerPolicy: true,
+          defaultTriggerMode: "legacy",
+        },
+      },
+    });
+
+    const downstream = [];
+    output$obj._stream.subscribe((value) => {
+      downstream.push(value);
+    });
+
+    dataIn$.next(makeCastSpellEvent("click-a"));
+    ctrlIn$.next({ tick: "tick-a" });
+    await vi.runAllTimersAsync();
+
+    const emittedActions = downstream.map((value) => value?.action);
+    expect(emittedActions).toEqual(["click-a"]);
+  });
 });

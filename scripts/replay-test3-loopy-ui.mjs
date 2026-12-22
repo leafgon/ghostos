@@ -2,18 +2,20 @@
 
 import { access, readFile, readdir } from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { basename, dirname, resolve } from "node:path";
 import { Buffer } from "node:buffer";
 import { Subject } from "rxjs";
 import { map, withLatestFrom } from "rxjs/operators";
 
-import { reducedLEAFGraph } from "../src/index.core.js";
+import { analyzeLEAFGraph, reconstructLEAFGraph, reducedLEAFGraph } from "../src/index.core.js";
 
 const DEFAULT_SPELLDEF_REFNODE = "cf30815d-8d57-4e2b-88de-4a68a58402fc";
 const DEFAULT_LOOP_TIMEOUT_MS = 1000;
 const DEFAULT_WAIT_GUARD_MS = 120;
 const DEFAULT_ASSERT_MODE = "default";
+const DEFAULT_ENTRY_MODE = "loopy-direct";
 const SENTINEL_BNAMES = new Set(["empty_bottle", "empty"]);
 const CTRL_ACCIO_BOTTLE = { _bname: "accio", _content: "ctrl_accio", _label: {} };
 
@@ -42,7 +44,7 @@ const resolveDefaultGraphPath = async () => {
 
 const usage = () => {
   console.error(
-    "usage: replay-test3-loopy-ui.mjs [--graph <graph.json>] [--refnode <uuid>] [--timeout-ms <ms>] [--wait-guard-ms <ms>] [--mode <await|forever|both>] [--assert-mode <default|ui2-raw|ui2-nonempty>] [--verbose <true|false>]",
+    "usage: replay-test3-loopy-ui.mjs [--graph <graph.json>] [--refnode <uuid>] [--timeout-ms <ms>] [--wait-guard-ms <ms>] [--mode <await|forever|both>] [--assert-mode <default|ui2-raw|ui2-nonempty>] [--entry-mode <loopy-direct|synthetic-caller>] [--verbose <true|false>]",
   );
 };
 
@@ -63,6 +65,7 @@ const parseArgs = async (argv) => {
     "--wait-guard-ms",
     "--mode",
     "--assert-mode",
+    "--entry-mode",
     "--verbose",
   ]);
 
@@ -91,6 +94,11 @@ const parseArgs = async (argv) => {
     throw new Error("--assert-mode must be one of: default, ui2-raw, ui2-nonempty");
   }
 
+  const entryMode = options["entry-mode"] ?? DEFAULT_ENTRY_MODE;
+  if (!new Set(["loopy-direct", "synthetic-caller"]).has(entryMode)) {
+    throw new Error("--entry-mode must be one of: loopy-direct, synthetic-caller");
+  }
+
   const verboseRaw = options.verbose ?? "false";
   if (!new Set(["true", "false"]).has(String(verboseRaw))) {
     throw new Error("--verbose must be true or false");
@@ -111,6 +119,7 @@ const parseArgs = async (argv) => {
         : DEFAULT_WAIT_GUARD_MS,
     mode,
     assertMode,
+    entryMode,
     verbose: String(verboseRaw) === "true",
   };
 };
@@ -309,6 +318,147 @@ const cloneGraphWithLoopyLabel = (graph, nextLabel, targetRefnode) => {
   return cloned;
 };
 
+const encodeEdgeData = ({ api = "breezyforest", edgeType }) => {
+  return Buffer.from(
+    JSON.stringify({
+      leaf: {
+        api,
+        logic: {
+          type: edgeType,
+        },
+      },
+    }),
+  ).toString("base64");
+};
+
+const resolveSyntheticCallerTarget = (graph, refnode) => {
+  const nodeById = new Map(graph.nodes.map((node) => [node.uuid, node]));
+  const decodeSpellname = (node) => {
+    try {
+      return decodeNodeData(node)?.leaf?.logic?.args?.spellname;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const directRefnode = nodeById.get(refnode);
+  if (directRefnode?.leafnodetype === "leafspelldef") {
+    const spellname = decodeSpellname(directRefnode);
+    if (typeof spellname === "string" && spellname.length > 0) {
+      return {
+        spellname,
+        spelldefRefnode: directRefnode.uuid,
+      };
+    }
+  }
+
+  const spelldefNodes = graph.nodes.filter((node) => node.leafnodetype === "leafspelldef");
+  if (spelldefNodes.length === 1) {
+    const spellname = decodeSpellname(spelldefNodes[0]);
+    if (typeof spellname === "string" && spellname.length > 0) {
+      return {
+        spellname,
+        spelldefRefnode: spelldefNodes[0].uuid,
+      };
+    }
+  }
+
+  throw new Error(
+    `could not resolve synthetic caller target (refnode=${refnode}); pass a leafspelldef refnode`,
+  );
+};
+
+const injectSyntheticSpellCaller = (graph, { spellname, spelldefRefnode } = {}) => {
+  if (typeof spellname !== "string" || spellname.length === 0) {
+    throw new Error("synthetic caller requires a non-empty spellname");
+  }
+  if (typeof spelldefRefnode !== "string" || spelldefRefnode.length === 0) {
+    throw new Error("synthetic caller requires a target leafspelldef refnode");
+  }
+
+  const cloned = deepClone(graph);
+  const nodeById = new Map(cloned.nodes.map((node) => [node.uuid, node]));
+  const targetSpelldefNode = nodeById.get(spelldefRefnode);
+  if (targetSpelldefNode?.leafnodetype !== "leafspelldef") {
+    throw new Error(
+      `synthetic caller target refnode ${spelldefRefnode} is not a leafspelldef in the scenario graph`,
+    );
+  }
+
+  const syntheticCallerRefnode = randomUUID();
+  const syntheticOutflowRefnode = randomUUID();
+  const syntheticDataEdgeRefnode = randomUUID();
+  const syntheticLambdaEdgeRefnode = randomUUID();
+  const api = String(cloned.domain ?? "breezyforest");
+
+  const syntheticDataEdge = {
+    uuid: syntheticDataEdgeRefnode,
+    source: {
+      uuid: syntheticCallerRefnode,
+    },
+    target: {
+      uuid: syntheticOutflowRefnode,
+    },
+    data: encodeEdgeData({ api, edgeType: "leafdataedge" }),
+  };
+
+  const syntheticLambdaEdge = {
+    uuid: syntheticLambdaEdgeRefnode,
+    source: {
+      uuid: syntheticCallerRefnode,
+    },
+    target: {
+      uuid: spelldefRefnode,
+    },
+    data: encodeEdgeData({ api, edgeType: "leaflambdaedge" }),
+  };
+
+  const syntheticCallerNode = {
+    uuid: syntheticCallerRefnode,
+    leafnodetype: "leafspell",
+    in_edges: [],
+    out_edges: [syntheticDataEdge, syntheticLambdaEdge],
+    data: encodeNodeData({
+      leaf: {
+        api,
+        logic: {
+          type: "leafspell",
+          args: {
+            spellname,
+          },
+        },
+      },
+    }),
+  };
+
+  const syntheticOutflowNode = {
+    uuid: syntheticOutflowRefnode,
+    leafnodetype: "leafoutflowport",
+    in_edges: [syntheticDataEdge],
+    out_edges: [],
+    data: encodeNodeData({
+      leaf: {
+        api,
+        logic: {
+          type: "leafoutflowport",
+          args: {},
+        },
+      },
+    }),
+  };
+
+  cloned.nodes.push(syntheticCallerNode);
+  cloned.nodes.push(syntheticOutflowNode);
+
+  targetSpelldefNode.in_edges = [...(targetSpelldefNode.in_edges ?? []), syntheticLambdaEdge];
+
+  return {
+    graph: cloned,
+    syntheticCallerRefnode,
+    syntheticOutflowRefnode,
+  };
+};
+
 const normalizeGraphKey = (domain, appid) => {
   const domainKey = String(domain ?? "").trim();
   const appidKey = String(appid ?? "").trim();
@@ -427,6 +577,51 @@ const assert = (condition, message) => {
   }
 };
 
+const resolveComponentForRefnode = (graph, refnode) => {
+  if (
+    !graph ||
+    !Array.isArray(graph.nodes) ||
+    typeof refnode !== "string" ||
+    refnode.length === 0
+  ) {
+    return undefined;
+  }
+
+  const leafgraph = reconstructLEAFGraph(graph.nodes);
+  const leafcomponents = analyzeLEAFGraph(leafgraph);
+  const nodegroupLut = leafcomponents?.components?.lut ?? {};
+  const nodegroups = leafcomponents?.components?.nodegroups ?? {};
+  const lutEntry = nodegroupLut[refnode];
+  if (!lutEntry) return undefined;
+
+  if (lutEntry.category === "runtime") {
+    const runtimeComponent = nodegroups.runtime?.[lutEntry.idx];
+    return Array.isArray(runtimeComponent) ? runtimeComponent : undefined;
+  }
+
+  if (lutEntry.category === "anchored") {
+    const anchoredComponent = nodegroups.anchored?.[lutEntry.idx];
+    return Array.isArray(anchoredComponent) ? anchoredComponent : undefined;
+  }
+
+  if (lutEntry.category === "lambda") {
+    const lambdaComponent = nodegroups.lambda?.[lutEntry.idx];
+    if (!Array.isArray(lambdaComponent)) return undefined;
+
+    const componentNodeSet = new Set(lambdaComponent);
+    const componentNodes = graph.nodes.filter((node) => componentNodeSet.has(node.uuid));
+    const hasEgressNode = componentNodes.some((node) =>
+      ["leafoutport", "leafoutflowport"].includes(node.leafnodetype),
+    );
+
+    if (hasEgressNode) return lambdaComponent;
+
+    return undefined;
+  }
+
+  return undefined;
+};
+
 const extractEventAction = (event) => event?._content?.payload?.action ?? event?._content?.action;
 const extractEventTopic = (event) => event?._content?.payload?.topic ?? event?._content?.topic;
 const extractEventBname = (event) => event?._bname;
@@ -464,6 +659,7 @@ const runScenario = async ({
   assertMode,
   leaflakeio,
   leafio,
+  useComponentReduction = true,
 }) => {
   const leaflogic = await reducedLEAFGraph(graph, {
     domain: graph.domain,
@@ -471,6 +667,12 @@ const runScenario = async ({
     refnode,
     leaflakeio,
     leafio,
+    ...(assertMode === "default" || !useComponentReduction
+      ? {}
+      : (() => {
+          const component = resolveComponentForRefnode(graph, refnode);
+          return Array.isArray(component) ? { component } : {};
+        })()),
   });
 
   const dataInput$ = new Subject();
@@ -603,6 +805,7 @@ const runScenario = async ({
     return {
       pass: true,
       label,
+      executionRefnode: refnode,
       assertMode,
       outputCount: dataEvents.length,
       replayed: replayEvents.map((event) => toReplayShape(event)),
@@ -637,6 +840,10 @@ try {
   }
 
   const loopyExecutionRefnode = findPrimaryLoopyRefnode(graph, { refnode: options.refnode });
+  const syntheticTarget =
+    options.entryMode === "synthetic-caller"
+      ? resolveSyntheticCallerTarget(graph, options.refnode)
+      : undefined;
 
   const labels =
     options.mode === "await"
@@ -647,7 +854,22 @@ try {
 
   const results = [];
   for (const label of labels) {
-    const scenarioGraph = cloneGraphWithLoopyLabel(graph, label, options.refnode);
+    let scenarioGraph = cloneGraphWithLoopyLabel(graph, label, options.refnode);
+    let executionRefnode = loopyExecutionRefnode;
+    let syntheticCallerRefnode = undefined;
+    let syntheticOutflowRefnode = undefined;
+
+    if (options.entryMode === "synthetic-caller") {
+      const syntheticGraph = injectSyntheticSpellCaller(scenarioGraph, {
+        spellname: syntheticTarget.spellname,
+        spelldefRefnode: syntheticTarget.spelldefRefnode,
+      });
+      scenarioGraph = syntheticGraph.graph;
+      syntheticCallerRefnode = syntheticGraph.syntheticCallerRefnode;
+      syntheticOutflowRefnode = syntheticGraph.syntheticOutflowRefnode;
+      executionRefnode = syntheticCallerRefnode;
+    }
+
     const leaflakeio = await createLocalLeafLakeIO({
       graphPath: options.graphPath,
       rootGraph: scenarioGraph,
@@ -656,16 +878,25 @@ try {
     const result = await withSilencedConsole(options.verbose, async () =>
       runScenario({
         graph: scenarioGraph,
-        refnode: loopyExecutionRefnode,
+        refnode: executionRefnode,
         label,
         timeoutMs: options.timeoutMs,
         waitGuardMs: options.waitGuardMs,
         assertMode: options.assertMode,
         leaflakeio,
         leafio,
+        useComponentReduction: options.entryMode !== "synthetic-caller",
       }),
     );
-    results.push(result);
+    results.push({
+      ...result,
+      loopyRefnode: loopyExecutionRefnode,
+      entryMode: options.entryMode,
+      syntheticCallerRefnode,
+      syntheticOutflowRefnode,
+      syntheticSpellname: syntheticTarget?.spellname,
+      syntheticSpelldefRefnode: syntheticTarget?.spelldefRefnode,
+    });
   }
 
   console.log(
@@ -679,6 +910,9 @@ try {
         timeoutMs: options.timeoutMs,
         waitGuardMs: options.waitGuardMs,
         assertMode: options.assertMode,
+        entryMode: options.entryMode,
+        syntheticSpellname: syntheticTarget?.spellname,
+        syntheticSpelldefRefnode: syntheticTarget?.spelldefRefnode,
         results,
       },
       null,
@@ -696,6 +930,7 @@ try {
         timeoutMs: options.timeoutMs,
         waitGuardMs: options.waitGuardMs,
         assertMode: options.assertMode,
+        entryMode: options.entryMode,
         message: error?.message ?? String(error),
       },
       null,
