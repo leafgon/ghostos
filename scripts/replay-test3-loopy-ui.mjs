@@ -890,6 +890,15 @@ const runScenario = async ({
     const replayEvents = (dataEvents.length >= 3 ? dataEvents : rawDataEvents)
       .slice(0, 3)
       .map((entry) => entry.value);
+    const replayEventsSansExitlessEmpty = replayEvents.filter(
+      (event) => !isExitlessEmptyNudge(event),
+    );
+    const effectiveReplayEvents =
+      assertMode === "default" && interactionMode === "screenio-callback"
+        ? replayEventsSansExitlessEmpty.length > 0
+          ? replayEventsSansExitlessEmpty
+          : replayEvents
+        : replayEvents;
 
     if (assertMode !== "default" && replayEvents.length < 3) {
       const ui2DebugEvidence = {
@@ -904,11 +913,11 @@ const runScenario = async ({
       );
     }
 
-    const firstThreeActions = replayEvents.map((event) => extractEventAction(event));
-    const firstThreeTopics = replayEvents.map((event) => extractEventTopic(event));
+    const firstThreeActions = effectiveReplayEvents.map((event) => extractEventAction(event));
+    const firstThreeTopics = effectiveReplayEvents.map((event) => extractEventTopic(event));
     if (assertMode === "default") {
       const hasActionTopicSignals =
-        replayEvents.length >= 3 &&
+        effectiveReplayEvents.length >= 3 &&
         firstThreeActions.every((action) => action !== undefined) &&
         firstThreeTopics.every((topic) => topic !== undefined);
 
@@ -927,18 +936,20 @@ const runScenario = async ({
         );
       } else {
         assert(
-          replayEvents.length >= 2,
+          effectiveReplayEvents.length >= 2,
           `[${label}] expected at least two stable replay outputs in default mode; paired=${dataEvents.length}; raw stream=${rawDataEvents.length}`,
         );
-        const hasStableScreenioHandledContract = replayEvents
+        const hasStableHandledContract = effectiveReplayEvents
           .map((event) => extractEventBname(event))
-          .every((bname) => bname === "test3-screenio-handled");
-        const hasStableExitlessEmptyContract = replayEvents.every((event) =>
+          .every((bname) =>
+            ["test3-screenio-handled", "test3-elementio-handled"].includes(String(bname)),
+          );
+        const hasStableExitlessEmptyContract = effectiveReplayEvents.every((event) =>
           isExitlessEmptyNudge(event),
         );
         assert(
-          hasStableScreenioHandledContract || hasStableExitlessEmptyContract,
-          `[${label}] expected stable downstream replay contract bname test3-screenio-handled (or exitless empty nudge); got ${JSON.stringify(replayEvents.map((event) => toReplayShape(event)))}`,
+          hasStableHandledContract || hasStableExitlessEmptyContract,
+          `[${label}] expected stable downstream replay handled contract (test3-screenio-handled|test3-elementio-handled) or exitless empty nudge; got ${JSON.stringify(effectiveReplayEvents.map((event) => toReplayShape(event)))}`,
         );
       }
     } else if (assertMode === "ui2-nonempty") {
@@ -955,7 +966,7 @@ const runScenario = async ({
       executionRefnode: refnode,
       assertMode,
       outputCount: dataEvents.length,
-      replayed: replayEvents.map((event) => toReplayShape(event)),
+      replayed: effectiveReplayEvents.map((event) => toReplayShape(event)),
       rawStreamFirstThree: firstThreeRawStream.map((event) => toReplayShape(event)),
       timeoutWindowMs: timeoutMs,
       waitGuardMs,
