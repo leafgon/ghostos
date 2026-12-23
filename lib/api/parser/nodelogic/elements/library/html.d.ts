@@ -1,5 +1,6 @@
 export function props(_stream_cache: any): {
     elementio$: Subject<any>;
+    elementioRefnodes: any[];
     leaflogic: (input$objArr: any, controlflow$obj: any) => {
         _stream: Subject<any>;
         _control: {
