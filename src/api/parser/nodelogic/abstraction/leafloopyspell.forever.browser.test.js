@@ -133,19 +133,26 @@ describe("leafloopyspell forever runtime", () => {
       contextuallambda: [],
     });
     const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
     const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
-      _stream: new Subject(),
+      _stream: ctrlIn$,
       _config: {},
     });
     const outputs = [];
     output$obj._stream.subscribe((value) => outputs.push(value));
+    const pairedOutputs = [];
+    output$obj._control._stream
+      .pipe(withLatestFrom(output$obj._stream))
+      .subscribe(([, value]) => pairedOutputs.push(value));
 
     dataIn$.next("first");
     vi.advanceTimersByTime(10);
     dataIn$.next("second");
     vi.advanceTimersByTime(10);
+    ctrlIn$.next({ event: "control-only" });
 
     expect(outputs).toEqual(["first", "second"]);
+    expect(pairedOutputs).toEqual(outputs);
   });
 
   it("receives cold upstream events from one subscription", async () => {

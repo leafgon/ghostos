@@ -411,10 +411,16 @@ const _leafloopyspell = {
           const output$obj = {
             _stream: new Observable((subscriber) => {
               const lambdaControlSub = lambdaOutput$obj._control._stream.subscribe({
-                next: (value) => outputControl$.next(value),
                 error: (error) => subscriber.error(error),
               });
-              const lambdaDataSub = lambdaOutput$obj._stream.subscribe(subscriber);
+              const lambdaDataSub = lambdaOutput$obj._stream.subscribe({
+                next: (value) => {
+                  subscriber.next(value);
+                  outputControl$.next({ _label: { source: "leafloopyspell.output", refnode } });
+                },
+                error: (error) => subscriber.error(error),
+                complete: () => subscriber.complete(),
+              });
               const inputSub = mergeDataflows(input$objArr)._stream.subscribe({
                 next: (value) => {
                   inputBridge$.next(value);
@@ -423,7 +429,6 @@ const _leafloopyspell = {
                 error: (error) => subscriber.error(error),
               });
               const controlSub = controlflow$obj._stream.subscribe({
-                next: (value) => controlBridge$.next(value),
                 error: (error) => subscriber.error(error),
               });
               return () => {
