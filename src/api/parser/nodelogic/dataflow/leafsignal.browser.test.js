@@ -172,6 +172,7 @@ describe("leafsignal runtime", () => {
     control$.next(doBottle("accio", "ctrl_accio"));
     await vi.advanceTimersByTimeAsync(1100);
     expect(data.length).toBeGreaterThanOrEqual(1);
+    expect(data.some((value) => value?.input === "hello")).toBe(true);
     ctrlSub.unsubscribe();
     dataSub.unsubscribe();
   });
