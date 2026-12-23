@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Subject } from "rxjs";
 import { reducedLEAFGraph } from "../../leafgraph-runtime.js";
+import { doBottle } from "../datautils/bottling.js";
 import { parseSignalInterval } from "./leafsignal.js";
 
 const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64");
@@ -31,6 +32,37 @@ const signalGraph = (interval, suffix = "") => {
     ],
   };
 };
+const twoSignalGraph = () => ({
+  nodes: [
+    node("label-a", "leaflabel", { labelstr: "1s" }, [
+      edge("lambda-a", "label-a", "signal-a", "leaflambdaedge"),
+    ]),
+    node("label-b", "leaflabel", { labelstr: "2s" }, [
+      edge("lambda-b", "label-b", "signal-b", "leaflambdaedge"),
+    ]),
+    node("signal-a", "leafsignal", {}, [edge("data-a", "signal-a", "mix", "leafdataedge")]),
+    node("signal-b", "leafsignal", {}, [edge("data-b", "signal-b", "mix", "leafdataedge")]),
+    node("mix", "leafmixflow", {}, [edge("data-out", "mix", "out-two", "leafdataedge")]),
+    node("out-two", "leafoutflowport"),
+  ],
+});
+const mixedSourceGraph = () => ({
+  nodes: [
+    node("mixed-label", "leaflabel", { labelstr: "1s" }, [
+      edge("mixed-lambda", "mixed-label", "mixed-signal", "leaflambdaedge"),
+    ]),
+    node("mixed-signal", "leafsignal", {}, [
+      edge("mixed-signal-edge", "mixed-signal", "mixed-mix", "leafdataedge"),
+    ]),
+    node("mixed-in", "leafinflowport", {}, [
+      edge("mixed-input-edge", "mixed-in", "mixed-mix", "leafdataedge"),
+    ]),
+    node("mixed-mix", "leafmixflow", {}, [
+      edge("mixed-output-edge", "mixed-mix", "mixed-out", "leafdataedge"),
+    ]),
+    node("mixed-out", "leafoutflowport"),
+  ],
+});
 
 afterEach(() => {
   vi.useRealTimers();
@@ -101,6 +133,45 @@ describe("leafsignal runtime", () => {
     expect(ticks).toHaveLength(2);
     expect(ticks[1] - ticks[0]).toBe(2000);
 
+    ctrlSub.unsubscribe();
+    dataSub.unsubscribe();
+  });
+
+  it("runs two signal sources in one component without external input", async () => {
+    const logic = await reducedLEAFGraph(twoSignalGraph(), {
+      domain: "breezyforest",
+      appid: "leafsignal-two-source-test",
+    });
+    vi.useFakeTimers();
+    const output = logic([], { _stream: new Subject(), _config: {} });
+    const data = [];
+    const dataSub = output._stream.subscribe((value) => data.push(value));
+    const ctrlSub = output._control._stream.subscribe(() => {});
+    expect(vi.getTimerCount()).toBeGreaterThanOrEqual(2);
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(data.length).toBeGreaterThanOrEqual(1);
+    ctrlSub.unsubscribe();
+    dataSub.unsubscribe();
+  });
+
+  it("starts a signal alongside an external input source", async () => {
+    const logic = await reducedLEAFGraph(mixedSourceGraph(), {
+      domain: "breezyforest",
+      appid: "leafsignal-mixed-source-test",
+    });
+    vi.useFakeTimers();
+    const input$ = new Subject();
+    const control$ = new Subject();
+    const output = logic([{ _stream: input$ }], { _stream: control$, _config: {} });
+    const data = [];
+    const dataSub = output._stream.subscribe((value) => data.push(value));
+    const ctrlSub = output._control._stream.subscribe(() => {});
+    expect(vi.getTimerCount()).toBeGreaterThanOrEqual(1);
+    await vi.advanceTimersByTimeAsync(2100);
+    input$.next(doBottle("input", "hello"));
+    control$.next(doBottle("accio", "ctrl_accio"));
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(data.length).toBeGreaterThanOrEqual(1);
     ctrlSub.unsubscribe();
     dataSub.unsubscribe();
   });

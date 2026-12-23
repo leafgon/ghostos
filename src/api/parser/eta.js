@@ -1,5 +1,5 @@
 import { map, filter, share, withLatestFrom, switchMap } from "rxjs/operators";
-import { merge, race, Subject } from "rxjs";
+import { merge, race, Observable, Subject } from "rxjs";
 
 import memoize from "lodash/memoize.js";
 
@@ -1598,14 +1598,35 @@ const parseDataflowFunc = (refnode, startnodes, endnodes, eta_lut, etaTree, meta
       prime_dataflow$obj,
     );
 
-    // A signal is an autonomous source. Its control stream starts the timer when
-    // subscribed to; waiting for the component's input control would deadlock it.
+    // A signal must start on output subscription even when another start node
+    // consumes external input. Forward that input into the already-weaved graph.
     if (
-      startnodes.length === 1 &&
-      etaTree.leafgraph.graph.dataflow.getNodeAttributes(startnodes[0]).leafnode.data.leaf.logic
-        .type === "leafsignal"
+      startnodes.some(
+        (nodeuuid) =>
+          etaTree.leafgraph.graph.dataflow.getNodeAttributes(nodeuuid).leafnode.data.leaf.logic
+            .type === "leafsignal",
+      )
     ) {
-      return _flowfunc_output$obj;
+      const sourceControl$ = new Observable((subscriber) => {
+        const outputSub = _flowfunc_output$obj._control._stream.subscribe(subscriber);
+        const inputSub = controlflow$obj?._stream
+          ?.pipe(withLatestFrom(...input$Arr.map((input) => input._stream)))
+          .subscribe({
+            next: ([control, ...data]) => {
+              if (data.length > 0) flowinterface.data_in.next(data.length === 1 ? data[0] : data);
+              flowinterface.ctrl_in.next(control);
+            },
+            error: (error) => subscriber.error(error),
+          });
+        return () => {
+          inputSub?.unsubscribe();
+          outputSub.unsubscribe();
+        };
+      }).pipe(share());
+      return {
+        ..._flowfunc_output$obj,
+        _control: { ..._flowfunc_output$obj._control, _stream: sourceControl$ },
+      };
     }
 
     // spark_dev_note: refactor parseDataflowFunc to use driveDataflowByCtrlflow() as follows
