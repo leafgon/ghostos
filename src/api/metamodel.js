@@ -1182,6 +1182,34 @@ const _leafstdlib_dataflow_api = (type) => {
         output: Object,
       },
     },
+    leafsignal: {
+      leaf: {
+        logic: {
+          type: "leafsignal",
+          args: {},
+        },
+      },
+      editorconfig: {
+        nodetype: "circularnode",
+        svgicon: {
+          iconname: "signal",
+          unicode: undefined,
+          url: "leafsignal.svg",
+          jsx: undefined,
+          width: 40,
+          height: 40,
+          bgColor: "rgba(255,235,35,1.0)",
+        },
+      },
+      lambdaports: {
+        input: Object,
+        output: Object,
+      },
+      dataflow: {
+        input: Object,
+        output: Object,
+      },
+    },
     leafconfig: {
       // as in lambdactrl.user.leaf
       leaf: {

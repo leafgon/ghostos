@@ -517,6 +517,12 @@ const NODE_RUNTIME_CLASSIFICATIONS = Object.freeze({
     priority: "P1",
     join: chronosTimingJoin,
   }),
+  leafsignal: metadata({
+    nodeType: "leafsignal",
+    runtimeClass: RUNTIME_CLASSES.SOURCE,
+    trigger: "timer",
+    priority: "P1",
+  }),
   leafasyncflow: metadata({
     nodeType: "leafasyncflow",
     runtimeClass: RUNTIME_CLASSES.STATEFUL_TRANSFORM,
