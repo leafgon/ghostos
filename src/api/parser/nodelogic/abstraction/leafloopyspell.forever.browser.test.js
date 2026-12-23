@@ -148,6 +148,40 @@ describe("leafloopyspell forever runtime", () => {
     expect(outputs).toEqual(["first", "second"]);
   });
 
+  it("receives cold upstream events from one subscription", async () => {
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: (input$objArr, controlflow$obj) => ({
+        _stream: controlflow$obj._stream.pipe(
+          withLatestFrom(input$objArr[0]._stream),
+          map(([, value]) => value),
+        ),
+        _control: { _stream: controlflow$obj._stream },
+      }),
+    });
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-1",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+    let subscriptions = 0;
+    const coldInput$ = new Observable((subscriber) => {
+      subscriptions += 1;
+      subscriber.next("first");
+      subscriber.next("second");
+      subscriber.complete();
+    });
+    const output$obj = dataflowlogic([{ _stream: coldInput$ }], {
+      _stream: new Subject(),
+      _config: {},
+    });
+    const outputs = [];
+    output$obj._stream.subscribe((value) => outputs.push(value));
+
+    expect(subscriptions).toBe(1);
+    expect(outputs).toEqual(["first", "second"]);
+  });
+
   it("unsubscribes from wired upstream on forever timeout without a default graph", async () => {
     etaReduceLambdaGraphs.mockResolvedValue({ "forever:1s": {} });
     const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({

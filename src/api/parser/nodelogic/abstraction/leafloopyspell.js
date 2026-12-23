@@ -4,7 +4,6 @@ import {
   withLatestFrom,
   filter,
   concatMap,
-  delay,
   take,
   takeUntil,
   switchMap,
@@ -12,7 +11,7 @@ import {
   finalize,
 } from "rxjs/operators";
 import { mergeDataflows } from "../../../utils/leafdataflow.js";
-import { from, timer, merge, BehaviorSubject, ReplaySubject, Subject, Observable } from "rxjs";
+import { from, timer, BehaviorSubject, ReplaySubject, Subject, Observable } from "rxjs";
 //import { red } from '@mui/material/colors';
 import { isPositiveWholeNumberStr } from "../../predicates.js";
 import { driveDataflowByCtrlflow, executeLEAFLogic } from "../../leaf.js";
@@ -402,20 +401,41 @@ const _leafloopyspell = {
 
       if (hasDefaultLabel && !shouldUseAwaitMode && !hasNumericLabel && !is_bypass) {
         return (input$objArr, controlflow$obj) => {
-          const input$ = mergeDataflows(input$objArr)._stream.pipe(share());
-          const control$ = merge(
-            controlflow$obj._stream,
-            input$.pipe(
-              delay(0),
-              map(() => ({ _label: { source: "leafloopyspell.data", refnode } })),
-            ),
-          ).pipe(share());
-          return autoDriveOutputByControl(
-            reduced_lambda_obj._default([{ _stream: input$ }], {
-              ...controlflow$obj,
-              _stream: control$,
-            }),
-          );
+          const inputBridge$ = new Subject();
+          const controlBridge$ = new Subject();
+          const outputControl$ = new Subject();
+          const lambdaOutput$obj = reduced_lambda_obj._default([{ _stream: inputBridge$ }], {
+            ...controlflow$obj,
+            _stream: controlBridge$,
+          });
+          const output$obj = {
+            _stream: new Observable((subscriber) => {
+              const lambdaControlSub = lambdaOutput$obj._control._stream.subscribe({
+                next: (value) => outputControl$.next(value),
+                error: (error) => subscriber.error(error),
+              });
+              const lambdaDataSub = lambdaOutput$obj._stream.subscribe(subscriber);
+              const inputSub = mergeDataflows(input$objArr)._stream.subscribe({
+                next: (value) => {
+                  inputBridge$.next(value);
+                  controlBridge$.next({ _label: { source: "leafloopyspell.data", refnode } });
+                },
+                error: (error) => subscriber.error(error),
+              });
+              const controlSub = controlflow$obj._stream.subscribe({
+                next: (value) => controlBridge$.next(value),
+                error: (error) => subscriber.error(error),
+              });
+              return () => {
+                controlSub.unsubscribe();
+                inputSub.unsubscribe();
+                lambdaDataSub.unsubscribe();
+                lambdaControlSub.unsubscribe();
+              };
+            }).pipe(share()),
+            _control: { _stream: outputControl$ },
+          };
+          return autoDriveOutputByControl(output$obj);
         };
       }
 
