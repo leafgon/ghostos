@@ -90,8 +90,7 @@ export const LEAF_NODE_CORE_LOGIC_REGISTRY: Readonly<{
                 _config: any;
             };
         }>;
-        lambda: (lambdactrl: any) => (//};
-        { refnode, refnodedata, nodelambda, contextuallambda }?: {}) => Promise<{}>;
+        lambda: (lambdactrl: any) => ({ refnode, refnodedata, nodelambda, contextuallambda }?: {}) => Promise<{}>;
     };
     leafdeckheart: () => {
         dataflow: (lambdactrl: any) => ({ refnode, refnodedata, nodelambda, contextuallambda }?: {}) => Promise<(input$objArr: any, controlflow$obj: any) => {
@@ -188,6 +187,12 @@ export const LEAF_NODE_CORE_LOGIC_REGISTRY: Readonly<{
         dataflow: (lambdactrl: any) => ({ refnode, refnodedata, nodelambda, contextuallambda }?: {}) => Promise<(input$objArr: any, controlflow$obj: any) => any>;
         lambda: (lambdactrl: any) => ({ refnode, refnodedata, nodelambda, contextuallambda }?: {}) => Promise<{}>;
     };
+    leafsignal: () => {
+        dataflow: (lambdactrl: any) => ({ refnode, nodelambda, contextuallambda }?: {}) => Promise<(_inputs: any, controlflow: any) => {
+            _stream: import("rxjs").Subject<any>;
+            _control: any;
+        }>;
+    };
     leafasyncflow: () => {
         dataflow: (lambdactrl: any) => ({ refnode, refnodedata, nodelambda, contextuallambda }?: {}) => Promise<(input$objArr: any, controlflow$obj: any) => any>;
         lambda: (lambdactrl: any) => ({ refnode, refnodedata, nodelambda, contextuallambda }?: {}) => Promise<{}>;
@@ -280,7 +285,8 @@ export const LEAF_NODE_CORE_LOGIC_REGISTRY: Readonly<{
             _stream: any;
             _control: any;
         }>;
-        lambda: (lambdactrl: any) => ({ refnode, refnodedata, nodelambda, contextuallambda }?: {}) => Promise<{}>;
+        lambda: (lambdactrl: any) => (//        return flowoutput$;
+        { refnode, refnodedata, nodelambda, contextuallambda }?: {}) => Promise<{}>;
         methods: (lambdactrl: any) => ({ refnode, refnodedata, nodelambda, contextuallambda }?: {}) => Promise<{
             config: {
                 getConfigData: () => Promise<{} | undefined>;

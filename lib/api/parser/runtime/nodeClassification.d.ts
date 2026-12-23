@@ -1098,6 +1098,31 @@ export const NODE_RUNTIME_CLASSIFICATIONS: Readonly<{
         aliasOf: any;
         notes: any;
     }>;
+    leafsignal: Readonly<{
+        nodeType: any;
+        runtimeTargetKey: `node:${any}`;
+        runtimeClass: any;
+        trigger: any;
+        priority: any;
+        status: string;
+        join: any;
+        state: any;
+        boundary: any;
+        deck: any;
+        composite: any;
+        dynamic: any;
+        ui: any;
+        config: any;
+        p3: any;
+        inventory: any;
+        idempotency: Readonly<{
+            required: boolean;
+        }>;
+        rejectForNewGraphs: boolean;
+        migrationGate: any;
+        aliasOf: any;
+        notes: any;
+    }>;
     leafasyncflow: Readonly<{
         nodeType: any;
         runtimeTargetKey: `node:${any}`;

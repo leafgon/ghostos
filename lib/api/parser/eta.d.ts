@@ -38,18 +38,19 @@ export function runtimeEtaTree(_mode: any, _host_domain: any, _host_appid: any, 
         _default: (inputArr$: any) => undefined;
     }>;
 };
-export function rxTimeoutStream(prom: any, time: any, codebase: any, exception: any, metadata: any): import("rxjs").Observable<any>;
+export function rxTimeoutStream(prom: any, time: any, codebase: any, exception: any, metadata: any): Observable<any>;
 export function doChronosSynchronize(_stream$objArr: any, _gates?: {
     time: number;
     count: number;
 }, _nodeflowinterface?: undefined, rt_context?: {}): {
     ctrl: any;
-    data: import("rxjs").Observable<any>;
+    data: Observable<any>;
 };
 export function doChronosAsynchronize(_stream$objArr: any, _gates?: {
     time: number;
     count: number;
 }, rt_context?: {}): {
-    ctrl: import("rxjs").Observable<unknown>;
-    data: import("rxjs").Observable<any>;
+    ctrl: Observable<unknown>;
+    data: Observable<any>;
 };
+import { Observable } from "rxjs";
