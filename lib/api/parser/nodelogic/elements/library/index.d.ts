@@ -148,6 +148,7 @@ export const LEAFELEMENT_ADAPTER_REGISTRY: Readonly<{
     };
     html: (_stream_cache: any) => {
         elementio$: import("rxjs").Subject<any>;
+        elementioRefnodes: any[];
         leaflogic: (input$objArr: any, controlflow$obj: any) => {
             _stream: import("rxjs").Subject<any>;
             _control: {

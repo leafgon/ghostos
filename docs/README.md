@@ -9,6 +9,7 @@ Use this page as a quick entry point to the most important docs.
 - `/editor/breezyforest/tests` spell validation report: [Breezyforest Tests Validation](https://github.com/leafgon/ghostos/blob/main/docs/breezyforest-tests-validation.md)
 - LEAFlisp reference and usage guidance: [LEAFlisp Reference](https://github.com/leafgon/ghostos/blob/main/docs/leaflisp.md)
 - Runtime wrapper guide (`reducedLEAFGraph`, `executeLEAFGraph`): [Runtime Wrappers Guide](https://github.com/leafgon/ghostos/blob/main/docs/leafgraph-runtime-wrappers.md)
+- Loopyspell runtime and local replay: [Loopyspell Runtime](https://github.com/leafgon/ghostos/blob/main/docs/loopyspell.md)
 
 ## Graph source and addressing
 
