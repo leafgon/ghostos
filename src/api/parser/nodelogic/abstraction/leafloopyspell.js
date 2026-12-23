@@ -4,6 +4,7 @@ import {
   withLatestFrom,
   filter,
   concatMap,
+  delay,
   take,
   takeUntil,
   switchMap,
@@ -360,32 +361,62 @@ const _leafloopyspell = {
           const input$obj = mergeDataflows(input$objArr);
           const outputCtrl$ = new Subject();
           const output$obj = {
-            _stream: input$obj._stream.pipe(
-              concatMap(async (input) => {
-                let current = input;
-                for (let index = 0; index < iterateCount; index += 1) {
-                  const result = await executeLEAFLogic(
-                    reduced_lambda_obj._default,
-                    current,
-                    controlflow$obj?._config,
-                    refnode,
-                  );
-                  current = doBottle("feedback", result, { index });
-                }
-                outputCtrl$.next({ _label: { source: "leafloopyspell.iterate", refnode } });
-                return current._content;
-              }),
-              share(),
-            ),
-            _control: { _stream: merge(controlflow$obj._stream, outputCtrl$) },
+            _stream: new Observable((subscriber) => {
+              const controlSub = controlflow$obj._stream.subscribe({
+                error: (error) => subscriber.error(error),
+              });
+              const inputSub = input$obj._stream
+                .pipe(
+                  concatMap(async (input) => {
+                    let current = input;
+                    for (let index = 0; index < iterateCount; index += 1) {
+                      const result = await executeLEAFLogic(
+                        reduced_lambda_obj._default,
+                        current,
+                        controlflow$obj?._config,
+                        refnode,
+                      );
+                      current = doBottle("feedback", result, { index });
+                    }
+                    return current._content;
+                  }),
+                )
+                .subscribe({
+                  next: (value) => {
+                    subscriber.next(value);
+                    outputCtrl$.next({ _label: { source: "leafloopyspell.iterate", refnode } });
+                  },
+                  error: (error) => subscriber.error(error),
+                  complete: () => subscriber.complete(),
+                });
+              return () => {
+                inputSub.unsubscribe();
+                controlSub.unsubscribe();
+              };
+            }).pipe(share()),
+            _control: { _stream: outputCtrl$ },
           };
           return autoDriveOutputByControl(output$obj);
         };
       }
 
       if (hasDefaultLabel && !shouldUseAwaitMode && !hasNumericLabel && !is_bypass) {
-        return (input$objArr, controlflow$obj) =>
-          autoDriveOutputByControl(reduced_lambda_obj._default(input$objArr, controlflow$obj));
+        return (input$objArr, controlflow$obj) => {
+          const input$ = mergeDataflows(input$objArr)._stream.pipe(share());
+          const control$ = merge(
+            controlflow$obj._stream,
+            input$.pipe(
+              delay(0),
+              map(() => ({ _label: { source: "leafloopyspell.data", refnode } })),
+            ),
+          ).pipe(share());
+          return autoDriveOutputByControl(
+            reduced_lambda_obj._default([{ _stream: input$ }], {
+              ...controlflow$obj,
+              _stream: control$,
+            }),
+          );
+        };
       }
 
       if (hasDefaultLabel && !shouldUseAwaitMode) {

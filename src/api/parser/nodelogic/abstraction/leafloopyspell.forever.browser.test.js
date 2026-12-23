@@ -116,6 +116,38 @@ describe("leafloopyspell forever runtime", () => {
     expect(outputs).toEqual([first, second]);
   });
 
+  it("triggers a control-driven default graph for each upstream data event", async () => {
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: (input$objArr, controlflow$obj) => ({
+        _stream: controlflow$obj._stream.pipe(
+          withLatestFrom(input$objArr[0]._stream),
+          map(([, value]) => value),
+        ),
+        _control: { _stream: controlflow$obj._stream },
+      }),
+    });
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-1",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+    const dataIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: new Subject(),
+      _config: {},
+    });
+    const outputs = [];
+    output$obj._stream.subscribe((value) => outputs.push(value));
+
+    dataIn$.next("first");
+    vi.advanceTimersByTime(10);
+    dataIn$.next("second");
+    vi.advanceTimersByTime(10);
+
+    expect(outputs).toEqual(["first", "second"]);
+  });
+
   it("unsubscribes from wired upstream on forever timeout without a default graph", async () => {
     etaReduceLambdaGraphs.mockResolvedValue({ "forever:1s": {} });
     const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
@@ -178,12 +210,26 @@ describe("leafloopyspell forever runtime", () => {
     });
     const outputs = [];
     output$obj._stream.subscribe((value) => outputs.push(value));
+    const pairedOutputs = [];
+    output$obj._control._stream
+      .pipe(withLatestFrom(output$obj._stream))
+      .subscribe(([, value]) => pairedOutputs.push(value));
 
     dataIn$.next(doBottle("feedback", [0, 0]));
     await vi.waitFor(() => expect(outputs).toEqual([[0, 0, 0, 0]]));
+    dataIn$.next(doBottle("feedback", [0]));
+    await vi.waitFor(() =>
+      expect(outputs).toEqual([
+        [0, 0, 0, 0],
+        [0, 0, 0],
+      ]),
+    );
+    expect(pairedOutputs).toEqual(outputs);
     expect(seenInputs).toEqual([
       doBottle("feedback", [0, 0]),
       doBottle("feedback", [0, 0, 0], { index: 0 }),
+      doBottle("feedback", [0]),
+      doBottle("feedback", [0, 0], { index: 0 }),
     ]);
   });
   beforeEach(() => {
