@@ -1598,6 +1598,16 @@ const parseDataflowFunc = (refnode, startnodes, endnodes, eta_lut, etaTree, meta
       prime_dataflow$obj,
     );
 
+    // A signal is an autonomous source. Its control stream starts the timer when
+    // subscribed to; waiting for the component's input control would deadlock it.
+    if (
+      startnodes.length === 1 &&
+      etaTree.leafgraph.graph.dataflow.getNodeAttributes(startnodes[0]).leafnode.data.leaf.logic
+        .type === "leafsignal"
+    ) {
+      return _flowfunc_output$obj;
+    }
+
     // spark_dev_note: refactor parseDataflowFunc to use driveDataflowByCtrlflow() as follows
     const _etaflowfunc = (_input$objArr, _controlflow$obj) => {
       const _outflow_data$ = new Subject();

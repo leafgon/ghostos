@@ -86,6 +86,15 @@ initializeLEAFlakeGQLClient({
 
 Use the package entrypoint import path (`"ghostos"`) for runtime examples.
 
+## Signal source
+
+`leafsignal` emits a `signal` message bottle on its data output at each timer tick.
+Connect exactly one `leaflabel` to its lambda input to set the interval. Use
+`1s` or `0.5s` for a fixed interval, or `rand:1:10` to choose a fresh random
+delay between one and ten seconds after each tick. Intervals must be positive;
+invalid or missing labels fail graph startup. The timer runs while the graph's
+control output is subscribed and stops when that subscription ends.
+
 ## Canonical LEAFlisp node data
 
 The standard `leaflisp` scaffold always includes `leaf.object`, initialized to

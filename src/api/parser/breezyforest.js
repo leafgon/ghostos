@@ -29,7 +29,12 @@ import {
   _leafanchor,
 } from "./nodelogic/abstraction/index.js";
 import { _leaflisp } from "./nodelogic/wizardry/index.js";
-import { _leafchronosflow, _leafmixflow, _leafgateflow } from "./nodelogic/dataflow/index.js";
+import {
+  _leafchronosflow,
+  _leafsignal,
+  _leafmixflow,
+  _leafgateflow,
+} from "./nodelogic/dataflow/index.js";
 import {
   _leaflabel,
   _leafdelabel,
@@ -67,6 +72,7 @@ const LEAF_NODE_CORE_LOGIC_REGISTRY = Object.freeze({
   leafspelldef: () => _leafspelldef,
   leafloopyspell: () => _leafloopyspell,
   leafchronosflow: () => _leafchronosflow,
+  leafsignal: () => _leafsignal,
   leafasyncflow: () => _leafchronosflow,
   leafmixflow: () => _leafmixflow,
   leafgateflow: () => _leafgateflow,
