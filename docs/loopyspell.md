@@ -1,6 +1,6 @@
 # Loopyspell runtime
 
-A `leafloopyspell` subscribes to its wired data inputs. With an unlabeled lambda dataflow graph, it emits that graph's data events as they arrive. Control ticks alone do not replay previous data. A `bypass` label retains its existing input relay behavior.
+A `leafloopyspell` subscribes to its wired data inputs. With an unlabeled lambda dataflow graph, it emits that graph's data events as they arrive. Control ticks alone do not replay previous data. Without a `bypass` label, each inport data event executes `_default` synchronously and emits the `_default` output downstream. With `bypass`, each inport data event is emitted downstream immediately while `_default` runs asynchronously as fire-and-forget; `_default` output does not affect the main downstream dataflow.
 
 An `await` or `forever` label keeps the upstream subscription open while the loop runs. Each resulting event is emitted immediately. The subscription ends when the await graph returns true or the timeout expires. The timeout is reset by incoming data. A wired upstream source is also unsubscribed when no unlabeled lambda graph is present.
 

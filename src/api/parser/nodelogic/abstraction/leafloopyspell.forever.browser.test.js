@@ -155,6 +155,94 @@ describe("leafloopyspell forever runtime", () => {
     expect(pairedOutputs).toEqual(outputs);
   });
 
+  it("emits each synchronous _default output downstream when bypass label is absent", async () => {
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: (input$objArr, controlflow$obj) => ({
+        _stream: input$objArr[0]._stream.pipe(map((value) => `lambda:${value}`)),
+        _control: { _stream: controlflow$obj._stream },
+      }),
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-1",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: new Subject(),
+      _config: {},
+    });
+
+    const outputs = [];
+    output$obj._stream.subscribe((value) => {
+      outputs.push(value);
+    });
+
+    dataIn$.next("first");
+    expect(outputs).toEqual(["lambda:first"]);
+
+    dataIn$.next("second");
+    expect(outputs).toEqual(["lambda:first", "lambda:second"]);
+  });
+
+  it("emits bypass inport data immediately and invokes _default asynchronously", async () => {
+    const lambdaInputs = [];
+    const lambdaOutputs = [];
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: (input$objArr, controlflow$obj) => ({
+        _stream: input$objArr[0]._stream.pipe(
+          map((value) => {
+            lambdaInputs.push(value);
+            const result = `lambda:${value}`;
+            lambdaOutputs.push(result);
+            return result;
+          }),
+        ),
+        _control: { _stream: controlflow$obj._stream },
+      }),
+      bypass: {},
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-1",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: new Subject(),
+      _config: {},
+    });
+
+    const outputs = [];
+    output$obj._stream.subscribe((value) => {
+      outputs.push(value);
+    });
+
+    dataIn$.next("first");
+    expect(outputs).toEqual(["first"]);
+    expect(lambdaInputs).toEqual([]);
+
+    await Promise.resolve();
+    expect(lambdaInputs).toEqual(["first"]);
+    expect(lambdaOutputs).toEqual(["lambda:first"]);
+    expect(outputs).toEqual(["first"]);
+
+    dataIn$.next("second");
+    expect(outputs).toEqual(["first", "second"]);
+    expect(lambdaInputs).toEqual(["first"]);
+
+    await Promise.resolve();
+    expect(lambdaInputs).toEqual(["first", "second"]);
+    expect(lambdaOutputs).toEqual(["lambda:first", "lambda:second"]);
+    expect(outputs).toEqual(["first", "second"]);
+  });
+
   it("receives cold upstream events from one subscription", async () => {
     etaReduceLambdaGraphs.mockResolvedValue({
       _default: (input$objArr, controlflow$obj) => ({

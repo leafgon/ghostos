@@ -523,6 +523,57 @@ const _leafloopyspell = {
         };
       }
 
+      if (hasDefaultLabel && !shouldUseAwaitMode && is_bypass) {
+        return (input$objArr, controlflow$obj) => {
+          const inputBridge$ = new Subject();
+          const controlBridge$ = new Subject();
+          const outputControl$ = new Subject();
+          const lambdaOutput$obj = reduced_lambda_obj._default([{ _stream: inputBridge$ }], {
+            ...controlflow$obj,
+            _stream: controlBridge$,
+          });
+          const output$obj = {
+            _stream: new Observable((subscriber) => {
+              let isDisposed = false;
+              const queueBypassLambdaInvocation = (value) => {
+                Promise.resolve().then(() => {
+                  if (isDisposed) return;
+                  inputBridge$.next(value);
+                  controlBridge$.next({ _label: { source: "leafloopyspell.bypass", refnode } });
+                });
+              };
+              const lambdaControlSub = lambdaOutput$obj._control._stream.subscribe({
+                error: (error) => subscriber.error(error),
+              });
+              const lambdaDataSub = lambdaOutput$obj._stream.subscribe({
+                error: (error) => subscriber.error(error),
+              });
+              const inputSub = mergeDataflows(input$objArr)._stream.subscribe({
+                next: (value) => {
+                  subscriber.next(value);
+                  outputControl$.next({ _label: { source: "leafloopyspell.data", refnode } });
+                  queueBypassLambdaInvocation(value);
+                },
+                error: (error) => subscriber.error(error),
+                complete: () => subscriber.complete(),
+              });
+              const controlSub = controlflow$obj._stream.subscribe({
+                error: (error) => subscriber.error(error),
+              });
+              return () => {
+                isDisposed = true;
+                controlSub.unsubscribe();
+                inputSub.unsubscribe();
+                lambdaDataSub.unsubscribe();
+                lambdaControlSub.unsubscribe();
+              };
+            }).pipe(share()),
+            _control: { _stream: outputControl$ },
+          };
+          return autoDriveOutputByControl(output$obj);
+        };
+      }
+
       if (hasDefaultLabel && !shouldUseAwaitMode && !hasNumericLabel && !is_bypass) {
         return (input$objArr, controlflow$obj) => {
           const inputBridge$ = new Subject();
