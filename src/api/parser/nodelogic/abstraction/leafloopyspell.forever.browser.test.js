@@ -300,9 +300,9 @@ describe("leafloopyspell forever runtime", () => {
       signal: [doBottle("signal", { sequence: 3 }, { tag: "unknown-origin" })],
       feedback: [doBottle("feedback", { iteration: 2, signalCount: 1 }, { tag: refnode })],
     });
-    expect(outputs[0]).toMatchObject({
-      signal: [doBottle("signal", { sequence: 3 }, { tag: "unknown-origin" })],
-      feedback: [doBottle("feedback", { iteration: 3, signalCount: 1 }, { tag: refnode })],
+    expect(outputs[0]).toEqual({
+      iteration: 3,
+      signalCount: 1,
     });
   });
   beforeEach(() => {

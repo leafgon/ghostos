@@ -497,9 +497,7 @@ const _leafloopyspell = {
                     previousFeedbackBottle = feedbackBottle;
 
                     if (currentIteration === iterateCount) {
-                      const finalOutputCrate = cloneLeafCrate(iterationInputCrate);
-                      setBottleInCrate(finalOutputCrate, feedbackBottle, refnode);
-                      return finalOutputCrate;
+                      return result;
                     }
 
                     return undefined;
