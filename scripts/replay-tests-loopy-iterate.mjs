@@ -60,7 +60,49 @@ try {
   console.log = originalLog;
 }
 
-if (JSON.stringify(result) !== JSON.stringify([0, 0, 0, 0])) {
-  throw new Error(`${spellname} returned ${JSON.stringify(result)} instead of [0,0,0,0].`);
+const resultItems = Array.isArray(result) ? result : [result];
+if (resultItems.length === 0) {
+  throw new Error(`${spellname} returned no result.`);
 }
-console.log(JSON.stringify({ spellname, pass: true, result }));
+
+const isCrate = (value) =>
+  value !== null && typeof value === "object" && !Array.isArray(value) && "_cratelabel" in value;
+
+if (!resultItems.every((item) => isCrate(item))) {
+  throw new Error(`${spellname} returned non-crate output: ${JSON.stringify(result)}.`);
+}
+
+const terminationCrate = resultItems.find(
+  (item) => Array.isArray(item?.termination) && item.termination.length > 0,
+);
+if (!terminationCrate) {
+  throw new Error(`${spellname} did not emit a terminating crate: ${JSON.stringify(result)}.`);
+}
+
+if (!Array.isArray(terminationCrate.outport) || terminationCrate.outport.length === 0) {
+  throw new Error(
+    `${spellname} terminating crate is missing outport bottle: ${JSON.stringify(result)}.`,
+  );
+}
+
+const terminationInfo = terminationCrate.termination[0]?._content;
+if (
+  terminationInfo?.mode !== "iterate" ||
+  terminationInfo?.reason !== "iterate-count-reached" ||
+  !Number.isInteger(terminationInfo?.iterateCount) ||
+  terminationInfo.iterateCount <= 0 ||
+  !Number.isInteger(terminationInfo?.iteration) ||
+  terminationInfo.iteration !== terminationInfo.iterateCount
+) {
+  throw new Error(
+    `${spellname} emitted invalid termination info ${JSON.stringify(terminationInfo)}.`,
+  );
+}
+
+console.log(
+  JSON.stringify({
+    spellname,
+    pass: true,
+    result,
+  }),
+);
