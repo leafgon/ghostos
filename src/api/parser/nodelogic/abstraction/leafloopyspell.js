@@ -1204,6 +1204,8 @@ const _leafloopyspell = {
                   },
                 });
 
+                restartForeverTimeout();
+
                 return () => {
                   stopAwaitBypassLoop();
                 };
@@ -1216,7 +1218,7 @@ const _leafloopyspell = {
 
           let idxcache = 0;
           let loopydata_cache = [];
-          let loop_started_at_ms = undefined;
+          let loop_started_at_ms = Date.now();
           let forever_timeout_subs = undefined;
           let is_loop_stopped = false;
           let is_loop_terminated = false;
@@ -1453,20 +1455,15 @@ const _leafloopyspell = {
                 });
               }),
               map((_exit_cond) => {
-                const loop_timed_out = hasForeverTimedOut(
-                  loop_started_at_ms,
-                  awaitLoopTimeoutConfig,
-                );
                 const await_exit = Boolean(_exit_cond);
-                const should_exit = await_exit || loop_timed_out;
-                if (should_exit) {
+                if (await_exit) {
                   stopAwaitLoop({
-                    terminationReason: loop_timed_out ? "timeout-elapsed" : "await-condition-met",
+                    terminationReason: "await-condition-met",
                     terminationOutput: latestDataOutput,
                     terminationCtrlSignal: getCurrentCtrlSignal(),
                   });
                 }
-                return should_exit;
+                return await_exit;
               }),
               takeUntil(loopystopper$),
             )
@@ -1501,11 +1498,6 @@ const _leafloopyspell = {
             next: (_data_in) => {
               if (is_loop_stopped || is_loop_terminated) return;
 
-              if (loop_started_at_ms === undefined) {
-                idxcache = 0;
-                loopydata_cache = [];
-              }
-
               loop_started_at_ms = Date.now();
 
               restartForeverTimeout();
@@ -1519,6 +1511,8 @@ const _leafloopyspell = {
               stopAwaitLoop();
             },
           });
+
+          restartForeverTimeout();
 
           const awaitOutput$obj = {
             _stream: merge(
