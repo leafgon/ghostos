@@ -1742,6 +1742,158 @@ describe("leafloopyspell forever runtime", () => {
     expect(lambdaInputs).toEqual(["one", "stop"]);
   });
 
+  it("applies forever+bypass timeout from last incoming data interval, not total elapsed loop time", async () => {
+    const lambdaInputs = [];
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: (input$objArr, controlflow$obj) => ({
+        _stream: input$objArr[0]._stream.pipe(
+          map((value) => {
+            lambdaInputs.push(value);
+            return `lambda:${value}`;
+          }),
+        ),
+        _control: { _stream: controlflow$obj._stream },
+      }),
+      "forever:1s": {},
+      bypass: {},
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-1",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const outputs = [];
+    output$obj._stream.subscribe((value) => {
+      outputs.push(value);
+    });
+
+    const emit = async (value, advanceMs = 0) => {
+      if (advanceMs > 0) vi.advanceTimersByTime(advanceMs);
+      dataIn$.next(value);
+      ctrlIn$.next({ event: value });
+      await Promise.resolve();
+      vi.advanceTimersByTime(10);
+    };
+
+    await emit("one");
+    await emit("two", 700);
+    await emit("three", 700);
+
+    expect(getNonTerminationOutputs(outputs)).toEqual(["one", "two", "three"]);
+    expect(lambdaInputs).toEqual(["one", "two", "three"]);
+
+    vi.advanceTimersByTime(900);
+    expect(getTerminationCrate(outputs)).toBeUndefined();
+    expect(getNonTerminationOutputs(outputs)).toEqual(["one", "two", "three"]);
+
+    vi.advanceTimersByTime(200);
+    expect(getTerminationCrate(outputs)).toMatchObject({
+      output: [doBottle("output", "three", { tag: "node-1" })],
+      termination: [
+        doBottle(
+          "termination",
+          {
+            mode: "forever",
+            reason: "timeout-elapsed",
+            timeoutMs: 1000,
+          },
+          { tag: "node-1" },
+        ),
+      ],
+    });
+
+    await emit("four");
+    expect(getNonTerminationOutputs(outputs)).toEqual(["one", "two", "three"]);
+    expect(lambdaInputs).toEqual(["one", "two", "three"]);
+  });
+
+  it("applies await+bypass timeout from last incoming data interval, not total elapsed loop time", async () => {
+    const lambdaInputs = [];
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: (input$objArr, controlflow$obj) => ({
+        _stream: input$objArr[0]._stream.pipe(
+          map((value) => {
+            lambdaInputs.push(value);
+            return `lambda:${value}`;
+          }),
+        ),
+        _control: { _stream: controlflow$obj._stream },
+      }),
+      "await:1s": {
+        _default: makeAwaitFalseLeafLogic(),
+      },
+      bypass: {},
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-1",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const outputs = [];
+    output$obj._stream.subscribe((value) => {
+      outputs.push(value);
+    });
+
+    const emit = async (value, advanceMs = 0) => {
+      if (advanceMs > 0) vi.advanceTimersByTime(advanceMs);
+      dataIn$.next(value);
+      ctrlIn$.next({ event: value });
+      await Promise.resolve();
+      vi.advanceTimersByTime(10);
+    };
+
+    await emit("one");
+    await emit("two", 700);
+    await emit("three", 700);
+
+    expect(getNonTerminationOutputs(outputs)).toEqual(["one", "two", "three"]);
+    expect(lambdaInputs).toEqual(["one", "two", "three"]);
+
+    vi.advanceTimersByTime(900);
+    expect(getTerminationCrate(outputs)).toBeUndefined();
+    expect(getNonTerminationOutputs(outputs)).toEqual(["one", "two", "three"]);
+
+    vi.advanceTimersByTime(200);
+    expect(getTerminationCrate(outputs)).toMatchObject({
+      output: [doBottle("output", "three", { tag: "node-1" })],
+      termination: [
+        doBottle(
+          "termination",
+          {
+            mode: "await",
+            reason: "timeout-elapsed",
+            timeoutMs: 1000,
+          },
+          { tag: "node-1" },
+        ),
+      ],
+    });
+
+    await emit("four");
+    expect(getNonTerminationOutputs(outputs)).toEqual(["one", "two", "three"]);
+    expect(lambdaInputs).toEqual(["one", "two", "three"]);
+  });
+
   it("emits control-aligned dataplane values in stream+forever mode for downstream pairing", async () => {
     etaReduceLambdaGraphs.mockResolvedValue({
       _default: makeIdentityLeafLogic(),

@@ -1060,6 +1060,8 @@ const _leafloopyspell = {
                 let ctrl_in_cache = undefined;
                 let is_loop_stopped = false;
                 let forever_timeout_subs = undefined;
+                let timeout_reset_seq = 0;
+                let last_timeout_reset_at_ms = Date.now();
                 let latestDataOutput = undefined;
                 const loopMode = resolveLoopMode({
                   hasAwaitLabel,
@@ -1074,6 +1076,12 @@ const _leafloopyspell = {
                     forever_timeout_subs.unsubscribe();
                   }
                   forever_timeout_subs = undefined;
+                };
+
+                const markTimeoutReset = () => {
+                  last_timeout_reset_at_ms = Date.now();
+                  timeout_reset_seq += 1;
+                  return timeout_reset_seq;
                 };
 
                 const stopAwaitBypassLoop = ({
@@ -1116,7 +1124,13 @@ const _leafloopyspell = {
                 const restartForeverTimeout = () => {
                   if (is_loop_stopped) return;
                   clearForeverTimeout();
+                  const active_reset_seq = timeout_reset_seq;
                   forever_timeout_subs = timer(awaitLoopTimeoutConfig.timeoutMs).subscribe(() => {
+                    if (is_loop_stopped) return;
+                    if (active_reset_seq !== timeout_reset_seq) return;
+                    if (!hasForeverTimedOut(last_timeout_reset_at_ms, awaitLoopTimeoutConfig)) {
+                      return;
+                    }
                     console.log(
                       "leafloopyspell await/forever timeout reached, stopping bypass loop...",
                     );
@@ -1188,6 +1202,7 @@ const _leafloopyspell = {
                   next: (_data_in) => {
                     if (is_loop_stopped) return;
                     const ctrlSignal = getCurrentCtrlSignal();
+                    markTimeoutReset();
                     restartForeverTimeout();
 
                     latestDataOutput = _data_in;
@@ -1204,6 +1219,7 @@ const _leafloopyspell = {
                   },
                 });
 
+                markTimeoutReset();
                 restartForeverTimeout();
 
                 return () => {
@@ -1218,8 +1234,9 @@ const _leafloopyspell = {
 
           let idxcache = 0;
           let loopydata_cache = [];
-          let loop_started_at_ms = Date.now();
           let forever_timeout_subs = undefined;
+          let timeout_reset_seq = 0;
+          let last_timeout_reset_at_ms = Date.now();
           let is_loop_stopped = false;
           let is_loop_terminated = false;
           let ctrl_input_subs = undefined;
@@ -1246,6 +1263,12 @@ const _leafloopyspell = {
               forever_timeout_subs.unsubscribe();
             }
             forever_timeout_subs = undefined;
+          };
+
+          const markTimeoutReset = () => {
+            last_timeout_reset_at_ms = Date.now();
+            timeout_reset_seq += 1;
+            return timeout_reset_seq;
           };
 
           const stopDataInputStream = () => {
@@ -1326,11 +1349,15 @@ const _leafloopyspell = {
           };
 
           const restartForeverTimeout = () => {
-            if (loop_started_at_ms === undefined) return;
             clearForeverTimeout();
+            const active_reset_seq = timeout_reset_seq;
             forever_timeout_subs = timer(awaitLoopTimeoutConfig.timeoutMs)
               .pipe(takeUntil(loopystopper$))
               .subscribe(() => {
+                if (active_reset_seq !== timeout_reset_seq) return;
+                if (!hasForeverTimedOut(last_timeout_reset_at_ms, awaitLoopTimeoutConfig)) {
+                  return;
+                }
                 console.log("leafloopyspell forever timeout reached, stopping loopy spell...");
                 stopAwaitLoop({ terminationReason: "timeout-elapsed" });
               });
@@ -1498,8 +1525,7 @@ const _leafloopyspell = {
             next: (_data_in) => {
               if (is_loop_stopped || is_loop_terminated) return;
 
-              loop_started_at_ms = Date.now();
-
+              markTimeoutReset();
               restartForeverTimeout();
 
               const ctrlSignal = getCurrentCtrlSignal();
@@ -1512,6 +1538,7 @@ const _leafloopyspell = {
             },
           });
 
+          markTimeoutReset();
           restartForeverTimeout();
 
           const awaitOutput$obj = {
