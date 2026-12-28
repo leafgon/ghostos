@@ -198,6 +198,53 @@ describe("leafloopyspell forever runtime", () => {
     expect(outputs).toEqual(["lambda:first", "lambda:second"]);
   });
 
+  it("does not normalize inport or outport into crates when iteration labels are absent", async () => {
+    const seenInputs = [];
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: (input$objArr, controlflow$obj) => ({
+        _stream: input$objArr[0]._stream.pipe(
+          map((value) => {
+            seenInputs.push(value);
+            return value;
+          }),
+        ),
+        _control: { _stream: controlflow$obj._stream },
+      }),
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-plain",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: new Subject(),
+      _config: {},
+    });
+
+    const outputs = [];
+    output$obj._stream.subscribe((value) => {
+      outputs.push(value);
+    });
+
+    const inputBottle = doBottle("signal", { sequence: 1 }, { tag: "upstream-signal" });
+    const inputObject = { value: "plain-object" };
+
+    dataIn$.next(inputBottle);
+    dataIn$.next(inputObject);
+
+    expect(seenInputs).toEqual([inputBottle, inputObject]);
+    expect(outputs).toEqual([inputBottle, inputObject]);
+    expect(
+      [...seenInputs, ...outputs].every(
+        (value) => !(value !== null && typeof value === "object" && "_cratelabel" in value),
+      ),
+    ).toBe(true);
+  });
+
   it("emits bypass inport data immediately and invokes _default asynchronously", async () => {
     const lambdaInputs = [];
     const lambdaOutputs = [];
@@ -251,6 +298,55 @@ describe("leafloopyspell forever runtime", () => {
     expect(lambdaInputs).toEqual(["first", "second"]);
     expect(lambdaOutputs).toEqual(["lambda:first", "lambda:second"]);
     expect(outputs).toEqual(["first", "second"]);
+  });
+
+  it("keeps bypass inport and outport data non-crated when iteration labels are absent", async () => {
+    const lambdaInputs = [];
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: (input$objArr, controlflow$obj) => ({
+        _stream: input$objArr[0]._stream.pipe(
+          map((value) => {
+            lambdaInputs.push(value);
+            return value;
+          }),
+        ),
+        _control: { _stream: controlflow$obj._stream },
+      }),
+      bypass: {},
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-bypass",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: new Subject(),
+      _config: {},
+    });
+
+    const outputs = [];
+    output$obj._stream.subscribe((value) => {
+      outputs.push(value);
+    });
+
+    const inputBottle = doBottle("signal", { sequence: 1 }, { tag: "source-bypass" });
+    dataIn$.next(inputBottle);
+
+    expect(outputs).toEqual([inputBottle]);
+    expect(lambdaInputs).toEqual([]);
+
+    await Promise.resolve();
+
+    expect(lambdaInputs).toEqual([inputBottle]);
+    expect(
+      [...lambdaInputs, ...outputs].every(
+        (value) => !(value !== null && typeof value === "object" && "_cratelabel" in value),
+      ),
+    ).toBe(true);
   });
 
   it("receives cold upstream events from one subscription", async () => {
