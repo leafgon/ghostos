@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Observable, ReplaySubject, Subject } from "rxjs";
 import { map, withLatestFrom } from "rxjs/operators";
 import { doBottle } from "../datautils/bottling.js";
+import { driveDataflowByCtrlflow } from "../../leaf.js";
 
 vi.mock("../../eta.js", () => ({
   etaReduceLambdaGraphs: vi.fn(),
@@ -1815,6 +1816,88 @@ describe("leafloopyspell forever runtime", () => {
     await emit("four");
     expect(getNonTerminationOutputs(outputs)).toEqual(["one", "two", "three"]);
     expect(lambdaInputs).toEqual(["one", "two", "three"]);
+  });
+
+  it("resets forever timeout from elementio ingress without repeated upstream control ticks", async () => {
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: makeIdentityLeafLogic(),
+      "forever:1s": {},
+      bypass: {},
+    });
+
+    const loopyflow = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-loopy",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = driveDataflowByCtrlflow(
+      { _stream: ctrlIn$, _config: {} },
+      [{ _stream: dataIn$ }],
+      undefined,
+      {
+        codebase: "leafloopyspell.forever.browser.test.js",
+        refnode: "node-loopy",
+        leafnode: {
+          leaf: {
+            logic: {
+              type: "leafloopyspell",
+            },
+          },
+        },
+      },
+      {
+        leaflogic: loopyflow,
+        datalogic: { pre: undefined, post: undefined },
+      },
+    );
+
+    const outputs = [];
+    output$obj._stream.subscribe((value) => {
+      outputs.push(value);
+    });
+    output$obj._control._stream.subscribe(() => {});
+
+    const emitElementio = (action, advanceMs = 0) => {
+      if (advanceMs > 0) {
+        vi.advanceTimersByTime(advanceMs);
+      }
+      dataIn$.next(doBottle("elementio", { action }));
+      vi.advanceTimersByTime(20);
+    };
+
+    ctrlIn$.next({ event: "seed" });
+
+    emitElementio("click-a");
+    emitElementio("click-b", 700);
+    emitElementio("click-c", 700);
+
+    const nonTerminationActions = getNonTerminationOutputs(outputs)
+      .map((value) => (value?._bname === "elementio" ? value?._content?.action : undefined))
+      .filter((value) => typeof value === "string");
+    expect(nonTerminationActions).toEqual(["click-a", "click-b", "click-c"]);
+
+    vi.advanceTimersByTime(900);
+    expect(getTerminationCrate(outputs)).toBeUndefined();
+
+    vi.advanceTimersByTime(200);
+    expect(getTerminationCrate(outputs)).toMatchObject({
+      elementio: [doBottle("elementio", { action: "click-c" }, { tag: "node-loopy" })],
+      termination: [
+        doBottle(
+          "termination",
+          {
+            mode: "forever",
+            reason: "timeout-elapsed",
+            timeoutMs: 1000,
+          },
+          { tag: "node-loopy" },
+        ),
+      ],
+    });
   });
 
   it("applies await+bypass timeout from last incoming data interval, not total elapsed loop time", async () => {
