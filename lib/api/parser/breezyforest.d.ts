@@ -180,7 +180,8 @@ export const LEAF_NODE_CORE_LOGIC_REGISTRY: Readonly<{
         methods: (lambdactrl: any) => ({ refnode, refnodedata, nodelambda, contextuallambda }?: {}) => Promise<{}>;
     };
     leafloopyspell: () => {
-        dataflow: (lambdactrl: any) => ({ refnode, refnodedata, nodelambda, contextuallambda }?: {}) => Promise<(input$Arr: any, controlflow$obj: any) => any>;
+        dataflow: (lambdactrl: any) => (//// standard spells
+        { refnode, refnodedata, nodelambda, contextuallambda }?: {}) => Promise<(input$Arr: any, controlflow$obj: any) => any>;
         lambda: (lambdactrl: any) => ({ refnode, refnodedata, nodelambda, contextuallambda }?: {}) => Promise<{}>;
     };
     leafchronosflow: () => {

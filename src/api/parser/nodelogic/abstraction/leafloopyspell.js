@@ -159,7 +159,11 @@ const normalizeInputToCrate = (input, fallbackTag = UNKNOWN_ORIGIN_TAG) => {
       return;
     }
 
-    appendBottleToCrate(normalizedCrate, doBottle("inport", candidate, { tag: fallbackTag }), fallbackTag);
+    appendBottleToCrate(
+      normalizedCrate,
+      doBottle("inport", candidate, { tag: fallbackTag }),
+      fallbackTag,
+    );
   };
 
   collectIntoCrate(input);
@@ -201,7 +205,11 @@ const normalizeOutputToCrate = (output, fallbackTag = UNKNOWN_ORIGIN_TAG) => {
       return;
     }
 
-    appendBottleToCrate(normalizedCrate, doBottle("output", candidate, { tag: fallbackTag }), fallbackTag);
+    appendBottleToCrate(
+      normalizedCrate,
+      doBottle("output", candidate, { tag: fallbackTag }),
+      fallbackTag,
+    );
   };
 
   collectIntoCrate(output);
@@ -1049,152 +1057,152 @@ const _leafloopyspell = {
 
             const output$obj = {
               _stream: new Observable((subscriber) => {
-                  let ctrl_in_cache = undefined;
-                  let is_loop_stopped = false;
-                  let forever_timeout_subs = undefined;
-                  let latestDataOutput = undefined;
-                  const loopMode = resolveLoopMode({
-                    hasAwaitLabel,
-                    isForeverMode: is_forever,
-                  });
+                let ctrl_in_cache = undefined;
+                let is_loop_stopped = false;
+                let forever_timeout_subs = undefined;
+                let latestDataOutput = undefined;
+                const loopMode = resolveLoopMode({
+                  hasAwaitLabel,
+                  isForeverMode: is_forever,
+                });
 
-                  const getCurrentCtrlSignal = () =>
-                    ctrl_in_cache === undefined ? synthetic_ctrl_signal : ctrl_in_cache;
+                const getCurrentCtrlSignal = () =>
+                  ctrl_in_cache === undefined ? synthetic_ctrl_signal : ctrl_in_cache;
 
-                  const clearForeverTimeout = () => {
-                    if (forever_timeout_subs !== undefined && !forever_timeout_subs.closed) {
-                      forever_timeout_subs.unsubscribe();
-                    }
-                    forever_timeout_subs = undefined;
-                  };
+                const clearForeverTimeout = () => {
+                  if (forever_timeout_subs !== undefined && !forever_timeout_subs.closed) {
+                    forever_timeout_subs.unsubscribe();
+                  }
+                  forever_timeout_subs = undefined;
+                };
 
-                  const stopAwaitBypassLoop = ({
-                    terminationReason,
-                    terminationOutput,
-                    terminationCtrlSignal,
-                  } = {}) => {
-                    if (is_loop_stopped) return;
-                    is_loop_stopped = true;
-                    clearForeverTimeout();
-                    data_input_subs?.unsubscribe();
-                    ctrl_input_subs?.unsubscribe();
-                    lambdaDataSub?.unsubscribe();
-                    lambdaControlSub?.unsubscribe();
+                const stopAwaitBypassLoop = ({
+                  terminationReason,
+                  terminationOutput,
+                  terminationCtrlSignal,
+                } = {}) => {
+                  if (is_loop_stopped) return;
+                  is_loop_stopped = true;
+                  clearForeverTimeout();
+                  data_input_subs?.unsubscribe();
+                  ctrl_input_subs?.unsubscribe();
+                  lambdaDataSub?.unsubscribe();
+                  lambdaControlSub?.unsubscribe();
 
-                    if (terminationReason) {
-                      const terminationCrate = withTerminationBottle({
-                        outputCrate: normalizeOutputToCrate(
-                          terminationOutput === undefined ? latestDataOutput : terminationOutput,
-                          refnode,
-                        ),
-                        terminationInfo: {
-                          mode: loopMode,
-                          reason: terminationReason,
-                          timeoutMs: awaitLoopTimeoutConfig.timeoutMs,
-                        },
+                  if (terminationReason) {
+                    const terminationCrate = withTerminationBottle({
+                      outputCrate: normalizeOutputToCrate(
+                        terminationOutput === undefined ? latestDataOutput : terminationOutput,
                         refnode,
-                      });
-
-                      subscriber.next(terminationCrate);
-                      outputControl$.next(
-                        terminationCtrlSignal === undefined
-                          ? getCurrentCtrlSignal()
-                          : terminationCtrlSignal,
-                      );
-                      subscriber.complete();
-                    }
-                  };
-
-                  const restartForeverTimeout = () => {
-                    if (is_loop_stopped) return;
-                    clearForeverTimeout();
-                    forever_timeout_subs = timer(awaitLoopTimeoutConfig.timeoutMs).subscribe(() => {
-                      console.log(
-                        "leafloopyspell await/forever timeout reached, stopping bypass loop...",
-                      );
-                      stopAwaitBypassLoop({ terminationReason: "timeout-elapsed" });
+                      ),
+                      terminationInfo: {
+                        mode: loopMode,
+                        reason: terminationReason,
+                        timeoutMs: awaitLoopTimeoutConfig.timeoutMs,
+                      },
+                      refnode,
                     });
-                  };
 
-                  const runAwaitExitCheck = (dataOut, ctrlSignal) => {
-                    if (!hasAwaitLabel) return;
-                    Promise.resolve()
-                      .then(
-                        () =>
-                          new Promise((resolve, reject) => {
-                            await_output$obj._stream.pipe(take(1)).subscribe({
-                              next: (_exit_cond) => resolve(Boolean(_exit_cond)),
-                              error: (_error) => reject(_error),
-                            });
-                            await_data_input$.next(dataOut);
-                            await_ctrl_input$.next(ctrlSignal);
-                          }),
-                      )
-                      .then((should_exit) => {
-                        if (should_exit) {
-                          stopAwaitBypassLoop({
-                            terminationReason: "await-condition-met",
-                            terminationOutput: dataOut,
-                            terminationCtrlSignal: ctrlSignal,
+                    subscriber.next(terminationCrate);
+                    outputControl$.next(
+                      terminationCtrlSignal === undefined
+                        ? getCurrentCtrlSignal()
+                        : terminationCtrlSignal,
+                    );
+                    subscriber.complete();
+                  }
+                };
+
+                const restartForeverTimeout = () => {
+                  if (is_loop_stopped) return;
+                  clearForeverTimeout();
+                  forever_timeout_subs = timer(awaitLoopTimeoutConfig.timeoutMs).subscribe(() => {
+                    console.log(
+                      "leafloopyspell await/forever timeout reached, stopping bypass loop...",
+                    );
+                    stopAwaitBypassLoop({ terminationReason: "timeout-elapsed" });
+                  });
+                };
+
+                const runAwaitExitCheck = (dataOut, ctrlSignal) => {
+                  if (!hasAwaitLabel) return;
+                  Promise.resolve()
+                    .then(
+                      () =>
+                        new Promise((resolve, reject) => {
+                          await_output$obj._stream.pipe(take(1)).subscribe({
+                            next: (_exit_cond) => resolve(Boolean(_exit_cond)),
+                            error: (_error) => reject(_error),
                           });
-                        }
-                      })
-                      .catch((error) => {
-                        subscriber.error(error);
-                      });
-                  };
-
-                  const queueBypassLambdaInvocation = (value) => {
-                    Promise.resolve()
-                      .then(() => {
-                        if (is_loop_stopped) return;
-                        inputBridge$.next(value);
-                        controlBridge$.next({
-                          _label: { source: "leafloopyspell.bypass", refnode },
+                          await_data_input$.next(dataOut);
+                          await_ctrl_input$.next(ctrlSignal);
+                        }),
+                    )
+                    .then((should_exit) => {
+                      if (should_exit) {
+                        stopAwaitBypassLoop({
+                          terminationReason: "await-condition-met",
+                          terminationOutput: dataOut,
+                          terminationCtrlSignal: ctrlSignal,
                         });
-                      })
-                      .catch((error) => {
-                        subscriber.error(error);
-                      });
-                  };
+                      }
+                    })
+                    .catch((error) => {
+                      subscriber.error(error);
+                    });
+                };
 
-                  let data_input_subs;
-                  let ctrl_input_subs;
-                  let lambdaDataSub;
-                  let lambdaControlSub;
-
-                  lambdaControlSub = lambdaOutput$obj._control._stream.subscribe({
-                    error: (error) => subscriber.error(error),
-                  });
-                  lambdaDataSub = lambdaOutput$obj._stream.subscribe({
-                    error: (error) => subscriber.error(error),
-                  });
-                  ctrl_input_subs = throttled_ctrlflow$obj._stream.subscribe({
-                    next: (_ctrl_in) => {
-                      ctrl_in_cache = _ctrl_in;
-                    },
-                    error: (error) => subscriber.error(error),
-                  });
-
-                  data_input_subs = mergedinput$obj._stream.subscribe({
-                    next: (_data_in) => {
+                const queueBypassLambdaInvocation = (value) => {
+                  Promise.resolve()
+                    .then(() => {
                       if (is_loop_stopped) return;
-                      const ctrlSignal = getCurrentCtrlSignal();
-                      restartForeverTimeout();
+                      inputBridge$.next(value);
+                      controlBridge$.next({
+                        _label: { source: "leafloopyspell.bypass", refnode },
+                      });
+                    })
+                    .catch((error) => {
+                      subscriber.error(error);
+                    });
+                };
 
-                      latestDataOutput = _data_in;
-                      subscriber.next(_data_in);
-                      outputControl$.next(ctrlSignal);
+                let data_input_subs;
+                let ctrl_input_subs;
+                let lambdaDataSub;
+                let lambdaControlSub;
 
-                      queueBypassLambdaInvocation(_data_in);
-                      runAwaitExitCheck(_data_in, ctrlSignal);
-                    },
-                    error: (error) => subscriber.error(error),
-                    complete: () => {
-                      stopAwaitBypassLoop();
-                      subscriber.complete();
-                    },
-                  });
+                lambdaControlSub = lambdaOutput$obj._control._stream.subscribe({
+                  error: (error) => subscriber.error(error),
+                });
+                lambdaDataSub = lambdaOutput$obj._stream.subscribe({
+                  error: (error) => subscriber.error(error),
+                });
+                ctrl_input_subs = throttled_ctrlflow$obj._stream.subscribe({
+                  next: (_ctrl_in) => {
+                    ctrl_in_cache = _ctrl_in;
+                  },
+                  error: (error) => subscriber.error(error),
+                });
+
+                data_input_subs = mergedinput$obj._stream.subscribe({
+                  next: (_data_in) => {
+                    if (is_loop_stopped) return;
+                    const ctrlSignal = getCurrentCtrlSignal();
+                    restartForeverTimeout();
+
+                    latestDataOutput = _data_in;
+                    subscriber.next(_data_in);
+                    outputControl$.next(ctrlSignal);
+
+                    queueBypassLambdaInvocation(_data_in);
+                    runAwaitExitCheck(_data_in, ctrlSignal);
+                  },
+                  error: (error) => subscriber.error(error),
+                  complete: () => {
+                    stopAwaitBypassLoop();
+                    subscriber.complete();
+                  },
+                });
 
                 return () => {
                   stopAwaitBypassLoop();
@@ -1291,7 +1299,9 @@ const _leafloopyspell = {
               });
               termination_data_out$.next(terminationCrate);
               termination_ctrl_out$.next(
-                terminationCtrlSignal === undefined ? getCurrentCtrlSignal() : terminationCtrlSignal,
+                terminationCtrlSignal === undefined
+                  ? getCurrentCtrlSignal()
+                  : terminationCtrlSignal,
               );
             }
 
