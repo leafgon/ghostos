@@ -945,6 +945,161 @@ const _leafloopyspell = {
             return defaultout$obj;
           }
 
+          if (hasDefaultLabel && is_bypass) {
+            const mergedinput$obj = mergeDataflows(input$objArr);
+            const inputBridge$ = new Subject();
+            const controlBridge$ = new Subject();
+            const outputControl$ = new Subject();
+            const lambdaOutput$obj = reduced_lambda_obj._default([{ _stream: inputBridge$ }], {
+              ...controlflow$obj,
+              _stream: controlBridge$,
+            });
+
+            const await_data_input$ = new Subject();
+            const await_ctrl_input$ = new Subject();
+            const await_output$obj = hasAwaitLabel
+              ? awaitLabelEntry._default([{ _stream: await_data_input$ }], {
+                  _stream: await_ctrl_input$,
+                })
+              : {
+                  _stream: await_data_input$.pipe(
+                    map(() => false),
+                    share(),
+                  ),
+                  _control: {
+                    _stream: await_ctrl_input$.pipe(share()),
+                  },
+                };
+
+            const synthetic_ctrl_signal = {
+              _label: {
+                source: "leafloopyspell.await.synthetic-control",
+                refnode,
+              },
+            };
+
+            const output$obj = {
+              _stream: new Observable((subscriber) => {
+                  let ctrl_in_cache = undefined;
+                  let is_loop_stopped = false;
+                  let forever_timeout_subs = undefined;
+
+                  const getCurrentCtrlSignal = () =>
+                    ctrl_in_cache === undefined ? synthetic_ctrl_signal : ctrl_in_cache;
+
+                  const clearForeverTimeout = () => {
+                    if (forever_timeout_subs !== undefined && !forever_timeout_subs.closed) {
+                      forever_timeout_subs.unsubscribe();
+                    }
+                    forever_timeout_subs = undefined;
+                  };
+
+                  const stopAwaitBypassLoop = () => {
+                    if (is_loop_stopped) return;
+                    is_loop_stopped = true;
+                    clearForeverTimeout();
+                    data_input_subs?.unsubscribe();
+                    ctrl_input_subs?.unsubscribe();
+                    lambdaDataSub?.unsubscribe();
+                    lambdaControlSub?.unsubscribe();
+                  };
+
+                  const restartForeverTimeout = () => {
+                    if (is_loop_stopped) return;
+                    clearForeverTimeout();
+                    forever_timeout_subs = timer(awaitLoopTimeoutConfig.timeoutMs).subscribe(() => {
+                      console.log(
+                        "leafloopyspell await/forever timeout reached, stopping bypass loop...",
+                      );
+                      stopAwaitBypassLoop();
+                    });
+                  };
+
+                  const runAwaitExitCheck = (dataOut, ctrlSignal) => {
+                    if (!hasAwaitLabel) return;
+                    Promise.resolve()
+                      .then(
+                        () =>
+                          new Promise((resolve, reject) => {
+                            await_output$obj._stream.pipe(take(1)).subscribe({
+                              next: (_exit_cond) => resolve(Boolean(_exit_cond)),
+                              error: (_error) => reject(_error),
+                            });
+                            await_data_input$.next(dataOut);
+                            await_ctrl_input$.next(ctrlSignal);
+                          }),
+                      )
+                      .then((should_exit) => {
+                        if (should_exit) {
+                          stopAwaitBypassLoop();
+                        }
+                      })
+                      .catch((error) => {
+                        subscriber.error(error);
+                      });
+                  };
+
+                  const queueBypassLambdaInvocation = (value) => {
+                    Promise.resolve()
+                      .then(() => {
+                        if (is_loop_stopped) return;
+                        inputBridge$.next(value);
+                        controlBridge$.next({
+                          _label: { source: "leafloopyspell.bypass", refnode },
+                        });
+                      })
+                      .catch((error) => {
+                        subscriber.error(error);
+                      });
+                  };
+
+                  let data_input_subs;
+                  let ctrl_input_subs;
+                  let lambdaDataSub;
+                  let lambdaControlSub;
+
+                  lambdaControlSub = lambdaOutput$obj._control._stream.subscribe({
+                    error: (error) => subscriber.error(error),
+                  });
+                  lambdaDataSub = lambdaOutput$obj._stream.subscribe({
+                    error: (error) => subscriber.error(error),
+                  });
+                  ctrl_input_subs = throttled_ctrlflow$obj._stream.subscribe({
+                    next: (_ctrl_in) => {
+                      ctrl_in_cache = _ctrl_in;
+                    },
+                    error: (error) => subscriber.error(error),
+                  });
+
+                  data_input_subs = mergedinput$obj._stream.subscribe({
+                    next: (_data_in) => {
+                      if (is_loop_stopped) return;
+                      const ctrlSignal = getCurrentCtrlSignal();
+                      restartForeverTimeout();
+
+                      subscriber.next(_data_in);
+                      outputControl$.next(ctrlSignal);
+
+                      queueBypassLambdaInvocation(_data_in);
+                      runAwaitExitCheck(_data_in, ctrlSignal);
+                    },
+                    error: (error) => subscriber.error(error),
+                    complete: () => {
+                      stopAwaitBypassLoop();
+                      subscriber.complete();
+                    },
+                  });
+
+                return () => {
+                  stopAwaitBypassLoop();
+                };
+              }).pipe(share()),
+              _control: { _stream: outputControl$ },
+            };
+
+            return autoDriveOutputByControl(output$obj);
+          }
+
           let idxcache = 0;
           let loopydata_cache = [];
           let loop_started_at_ms = undefined;

@@ -734,7 +734,7 @@ describe("leafloopyspell forever runtime", () => {
     ).toBe(true);
   });
 
-  it("replays cached bypass dataplane output on downstream control-driven ticks (baseline)", async () => {
+  it("emits live bypass dataplane output in-order when trigger policy is disabled", async () => {
     etaReduceLambdaGraphs.mockResolvedValue({
       _default: makeIdentityLeafLogic(),
       "forever:1s": {},
@@ -779,8 +779,7 @@ describe("leafloopyspell forever runtime", () => {
     ctrlIn$.next({ event: "tick-c" });
     vi.advanceTimersByTime(10);
 
-    expect(downstream.length).toBeGreaterThanOrEqual(3);
-    expect(downstream.every((value) => value === eventA)).toBe(true);
+    expect(downstream).toEqual([eventA, eventB, eventC]);
   });
 
   it("emits in-order dataplane events when node:leafloopyspell is opted into policy mode", async () => {
@@ -854,7 +853,7 @@ describe("leafloopyspell forever runtime", () => {
     expect(idxC).toBeGreaterThan(idxB);
   });
 
-  it("keeps legacy replay behavior when trigger policy is disabled", async () => {
+  it("keeps bypass dataplane in-order when policy targets are configured", async () => {
     etaReduceLambdaGraphs.mockResolvedValue({
       _default: makeIdentityLeafLogic(),
       "forever:1s": {},
@@ -905,8 +904,7 @@ describe("leafloopyspell forever runtime", () => {
     ctrlIn$.next({ event: "tick-c" });
     vi.advanceTimersByTime(10);
 
-    expect(downstream.length).toBeGreaterThanOrEqual(3);
-    expect(downstream.every((value) => value === eventA)).toBe(true);
+    expect(downstream).toEqual([eventA, eventB, eventC]);
   });
 
   it("treats forever-only label as implicit await:false until timeout", async () => {
@@ -1072,6 +1070,72 @@ describe("leafloopyspell forever runtime", () => {
     vi.advanceTimersByTime(10);
 
     expect(outputs).toEqual(["one", "two"]);
+  });
+
+  it("runs await+bypass with immediate inport emission and exits when await condition is met", async () => {
+    const lambdaInputs = [];
+    const awaitEvaluations = [];
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: (input$objArr, controlflow$obj) => ({
+        _stream: input$objArr[0]._stream.pipe(
+          map((value) => {
+            lambdaInputs.push(value);
+            return `lambda:${value}`;
+          }),
+        ),
+        _control: { _stream: controlflow$obj._stream },
+      }),
+      "await:1s": {
+        _default: (input$objArr, controlflow$obj) => ({
+          _stream: input$objArr[0]._stream.pipe(
+            map((value) => {
+              const result = value === "stop";
+              awaitEvaluations.push(result);
+              return result;
+            }),
+          ),
+          _control: { _stream: controlflow$obj._stream },
+        }),
+      },
+      bypass: {},
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-1",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const outputs = [];
+    output$obj._stream.subscribe((value) => {
+      outputs.push(value);
+    });
+
+    dataIn$.next("one");
+    expect(outputs).toEqual(["one"]);
+    expect(lambdaInputs).toEqual([]);
+
+    await Promise.resolve();
+    expect(lambdaInputs).toEqual(["one"]);
+
+    dataIn$.next("stop");
+    expect(outputs).toEqual(["one", "stop"]);
+
+    await vi.waitFor(() => expect(awaitEvaluations).toContain(true));
+
+    dataIn$.next("three");
+    vi.advanceTimersByTime(10);
+
+    expect(outputs).toEqual(["one", "stop"]);
+    expect(lambdaInputs).toEqual(["one", "stop"]);
   });
 
   it("emits control-aligned dataplane values in stream+forever mode for downstream pairing", async () => {
