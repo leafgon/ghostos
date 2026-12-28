@@ -170,7 +170,22 @@ const normalizeInputToCrate = (input, fallbackTag = UNKNOWN_ORIGIN_TAG) => {
   return normalizedCrate;
 };
 
-const normalizeOutputToCrate = (output, fallbackTag = UNKNOWN_ORIGIN_TAG) => {
+const normalizeUpstreamIterationInput = (input, fallbackTag = UNKNOWN_ORIGIN_TAG) => {
+  const upstreamCrate = { _cratelabel: {} };
+  const taggedInput = isBottle(input) ? withBottleTag(input, fallbackTag) : input;
+  setBottleInCrate(
+    upstreamCrate,
+    doBottle("inport", taggedInput, { tag: fallbackTag }),
+    fallbackTag,
+  );
+  return upstreamCrate;
+};
+
+const normalizeOutputToCrate = (
+  output,
+  fallbackTag = UNKNOWN_ORIGIN_TAG,
+  fallbackBottleName = "outport",
+) => {
   const normalizedCrate = { _cratelabel: {} };
   const collectIntoCrate = (candidate) => {
     if (candidate === undefined || candidate === null) return;
@@ -207,7 +222,7 @@ const normalizeOutputToCrate = (output, fallbackTag = UNKNOWN_ORIGIN_TAG) => {
 
     appendBottleToCrate(
       normalizedCrate,
-      doBottle("output", candidate, { tag: fallbackTag }),
+      doBottle(fallbackBottleName, candidate, { tag: fallbackTag }),
       fallbackTag,
     );
   };
@@ -216,11 +231,48 @@ const normalizeOutputToCrate = (output, fallbackTag = UNKNOWN_ORIGIN_TAG) => {
   return normalizedCrate;
 };
 
+const crateHasBottle = (crate, bname) =>
+  isLeafCrate(crate) && Array.isArray(crate[bname]) && crate[bname].length > 0;
+
+const normalizeLoopInvocationOutput = ({ invokeOutput, refnode, isTerminating } = {}) => {
+  if (isLeafCrate(invokeOutput)) {
+    return normalizeOutputToCrate(invokeOutput, refnode);
+  }
+
+  const normalizedCrate = { _cratelabel: {} };
+  if (invokeOutput === undefined || invokeOutput === null) {
+    return normalizedCrate;
+  }
+
+  const targetBottleName = isTerminating ? "outport" : "feedback";
+  setBottleInCrate(
+    normalizedCrate,
+    doBottle(targetBottleName, invokeOutput, { tag: refnode }),
+    refnode,
+  );
+  return normalizedCrate;
+};
+
+const resolveLoopOutputDecision = (outputCrate) => {
+  const hasTerminationBottle = crateHasBottle(outputCrate, "termination");
+  const hasOutportBottle = crateHasBottle(outputCrate, "outport");
+  const hasFeedbackBottle = crateHasBottle(outputCrate, "feedback");
+
+  return {
+    emit: hasTerminationBottle || (hasOutportBottle && !hasTerminationBottle),
+    selfIterate: hasFeedbackBottle && !hasTerminationBottle,
+    terminate: hasTerminationBottle,
+  };
+};
+
 const withTerminationBottle = ({ outputCrate, terminationInfo, refnode } = {}) => {
   const normalizedCrate = isLeafCrate(outputCrate)
     ? cloneLeafCrate(outputCrate)
     : normalizeOutputToCrate(outputCrate, refnode);
   if (!terminationInfo) return normalizedCrate;
+  if (crateHasBottle(normalizedCrate, "termination")) {
+    return normalizedCrate;
+  }
 
   const terminationBottle = doBottle("termination", terminationInfo, { tag: refnode });
   setBottleInCrate(normalizedCrate, terminationBottle, refnode);
@@ -535,23 +587,47 @@ const _leafloopyspell = {
           const output$obj = {
             _stream: new Observable((subscriber) => {
               let currentIteration = 0;
-              let previousFeedbackBottle;
+              let isLoopStopped = false;
+              let isQueueProcessing = false;
+              let upstreamCompleted = false;
+              let inputSub;
+              let controlSub;
+              const pendingIterationCrates = [];
 
-              const controlSub = controlflow$obj._stream.subscribe({
-                error: (error) => subscriber.error(error),
-              });
-              const inputSub = input$obj._stream
-                .pipe(
-                  take(iterateCount),
-                  concatMap(async (input) => {
+              const stopIterateLoop = () => {
+                if (isLoopStopped) return;
+                isLoopStopped = true;
+                inputSub?.unsubscribe();
+                controlSub?.unsubscribe();
+                subscriber.complete();
+              };
+
+              const completeIfIdleAfterUpstreamCompletion = () => {
+                if (!upstreamCompleted || isLoopStopped) return;
+                if (isQueueProcessing) return;
+                if (pendingIterationCrates.length > 0) return;
+                stopIterateLoop();
+              };
+
+              const enqueueIterationCrate = (iterationInputCrate) => {
+                if (isLoopStopped) return;
+                pendingIterationCrates.push(iterationInputCrate);
+                processIterationQueue();
+              };
+
+              const emitOutputCrate = (outputCrate) => {
+                subscriber.next(outputCrate);
+                outputCtrl$.next({ _label: { source: "leafloopyspell.iterate", refnode } });
+              };
+
+              const processIterationQueue = async () => {
+                if (isLoopStopped || isQueueProcessing) return;
+                isQueueProcessing = true;
+
+                try {
+                  while (!isLoopStopped && pendingIterationCrates.length > 0) {
+                    const iterationInputCrate = pendingIterationCrates.shift();
                     currentIteration += 1;
-
-                    const inputCrate = normalizeInputToCrate(input, UNKNOWN_ORIGIN_TAG);
-                    const iterationInputCrate = cloneLeafCrate(inputCrate);
-
-                    if (previousFeedbackBottle) {
-                      setBottleInCrate(iterationInputCrate, previousFeedbackBottle, refnode);
-                    }
 
                     const result = await executeLEAFLogic(
                       reduced_lambda_obj._default,
@@ -559,14 +635,16 @@ const _leafloopyspell = {
                       controlflow$obj?._config,
                       refnode,
                     );
+                    const isTerminatingIteration = currentIteration >= iterateCount;
+                    let outputCrate = normalizeLoopInvocationOutput({
+                      invokeOutput: result,
+                      refnode,
+                      isTerminating: isTerminatingIteration,
+                    });
 
-                    const feedbackBottle = doBottle("feedback", result, { tag: refnode });
-                    previousFeedbackBottle = feedbackBottle;
-
-                    if (currentIteration === iterateCount) {
-                      const normalizedOutputCrate = normalizeOutputToCrate(result, refnode);
-                      return withTerminationBottle({
-                        outputCrate: normalizedOutputCrate,
+                    if (isTerminatingIteration) {
+                      outputCrate = withTerminationBottle({
+                        outputCrate,
                         terminationInfo: {
                           mode: "iterate",
                           reason: "iterate-count-reached",
@@ -577,21 +655,51 @@ const _leafloopyspell = {
                       });
                     }
 
-                    return undefined;
-                  }),
-                  filter((value) => value !== undefined),
-                )
-                .subscribe({
-                  next: (value) => {
-                    subscriber.next(value);
-                    outputCtrl$.next({ _label: { source: "leafloopyspell.iterate", refnode } });
-                  },
-                  error: (error) => subscriber.error(error),
-                  complete: () => subscriber.complete(),
-                });
+                    const outputDecision = resolveLoopOutputDecision(outputCrate);
+
+                    if (outputDecision.emit) {
+                      emitOutputCrate(outputCrate);
+                    }
+
+                    if (outputDecision.terminate) {
+                      stopIterateLoop();
+                      break;
+                    }
+
+                    if (outputDecision.selfIterate) {
+                      enqueueIterationCrate(cloneLeafCrate(outputCrate));
+                    }
+                  }
+                } catch (error) {
+                  subscriber.error(error);
+                } finally {
+                  isQueueProcessing = false;
+                  completeIfIdleAfterUpstreamCompletion();
+                }
+              };
+
+              controlSub = controlflow$obj._stream.subscribe({
+                error: (error) => subscriber.error(error),
+              });
+              inputSub = input$obj._stream.subscribe({
+                next: (input) => {
+                  const iterationInputCrate = normalizeUpstreamIterationInput(
+                    input,
+                    UNKNOWN_ORIGIN_TAG,
+                  );
+                  enqueueIterationCrate(iterationInputCrate);
+                },
+                error: (error) => subscriber.error(error),
+                complete: () => {
+                  upstreamCompleted = true;
+                  completeIfIdleAfterUpstreamCompletion();
+                },
+              });
+
               return () => {
-                inputSub.unsubscribe();
-                controlSub.unsubscribe();
+                isLoopStopped = true;
+                inputSub?.unsubscribe();
+                controlSub?.unsubscribe();
               };
             }).pipe(share()),
             _control: { _stream: outputCtrl$ },
@@ -1098,11 +1206,14 @@ const _leafloopyspell = {
                   lambdaControlSub?.unsubscribe();
 
                   if (terminationReason) {
+                    const terminationSeedOutput =
+                      terminationOutput === undefined ? latestDataOutput : terminationOutput;
                     const terminationCrate = withTerminationBottle({
-                      outputCrate: normalizeOutputToCrate(
-                        terminationOutput === undefined ? latestDataOutput : terminationOutput,
+                      outputCrate: normalizeLoopInvocationOutput({
+                        invokeOutput: terminationSeedOutput,
                         refnode,
-                      ),
+                        isTerminating: true,
+                      }),
                       terminationInfo: {
                         mode: loopMode,
                         reason: terminationReason,
@@ -1303,26 +1414,32 @@ const _leafloopyspell = {
             terminationReason,
             terminationOutput,
             terminationCtrlSignal,
+            terminationCrate,
           } = {}) => {
             if (is_loop_stopped) return;
             is_loop_stopped = true;
             is_loop_terminated = true;
             console.log("leafloopyspell exit condition met, stopping loopy spell subscription...");
 
-            if (terminationReason) {
-              const terminationCrate = withTerminationBottle({
-                outputCrate: normalizeOutputToCrate(
-                  terminationOutput === undefined ? latestDataOutput : terminationOutput,
+            const shouldEmitTermination = terminationCrate !== undefined || terminationReason;
+            if (shouldEmitTermination) {
+              const resolvedTerminationCrate =
+                terminationCrate ??
+                withTerminationBottle({
+                  outputCrate: normalizeLoopInvocationOutput({
+                    invokeOutput:
+                      terminationOutput === undefined ? latestDataOutput : terminationOutput,
+                    refnode,
+                    isTerminating: true,
+                  }),
+                  terminationInfo: {
+                    mode: loopMode,
+                    reason: terminationReason,
+                    timeoutMs: awaitLoopTimeoutConfig.timeoutMs,
+                  },
                   refnode,
-                ),
-                terminationInfo: {
-                  mode: loopMode,
-                  reason: terminationReason,
-                  timeoutMs: awaitLoopTimeoutConfig.timeoutMs,
-                },
-                refnode,
-              });
-              termination_data_out$.next(terminationCrate);
+                });
+              termination_data_out$.next(resolvedTerminationCrate);
               termination_ctrl_out$.next(
                 terminationCtrlSignal === undefined
                   ? getCurrentCtrlSignal()
@@ -1458,14 +1575,28 @@ const _leafloopyspell = {
             .pipe(
               switchMap((_data_out) => {
                 const ctrlSignal = getCurrentCtrlSignal();
-                latestDataOutput = _data_out;
-                relay_data_out$.next(_data_out);
-                relay_ctrl_out$.next(ctrlSignal);
+                if (_data_out !== undefined) {
+                  latestDataOutput = _data_out;
+                }
 
                 return new Observable((subscriber) => {
+                  if (!hasAwaitLabel) {
+                    subscriber.next({
+                      exitCond: false,
+                      dataOut: _data_out,
+                      ctrlSignal,
+                    });
+                    subscriber.complete();
+                    return undefined;
+                  }
+
                   const awaitSub = await_output$obj._stream.pipe(take(1)).subscribe({
                     next: (_exit_cond) => {
-                      subscriber.next(_exit_cond);
+                      subscriber.next({
+                        exitCond: Boolean(_exit_cond),
+                        dataOut: _data_out,
+                        ctrlSignal,
+                      });
                       subscriber.complete();
                     },
                     error: (_error) => {
@@ -1481,16 +1612,53 @@ const _leafloopyspell = {
                   };
                 });
               }),
-              map((_exit_cond) => {
-                const await_exit = Boolean(_exit_cond);
-                if (await_exit) {
-                  stopAwaitLoop({
-                    terminationReason: "await-condition-met",
-                    terminationOutput: latestDataOutput,
-                    terminationCtrlSignal: getCurrentCtrlSignal(),
+              map(({ exitCond, dataOut, ctrlSignal }) => {
+                const isTerminatingFromAwait = Boolean(exitCond);
+                let outputCrate = normalizeLoopInvocationOutput({
+                  invokeOutput: dataOut,
+                  refnode,
+                  isTerminating: isTerminatingFromAwait,
+                });
+
+                if (isTerminatingFromAwait) {
+                  outputCrate = withTerminationBottle({
+                    outputCrate,
+                    terminationInfo: {
+                      mode: loopMode,
+                      reason: "await-condition-met",
+                      timeoutMs: awaitLoopTimeoutConfig.timeoutMs,
+                    },
+                    refnode,
                   });
                 }
-                return await_exit;
+
+                const outputDecision = resolveLoopOutputDecision(outputCrate);
+
+                if (outputDecision.emit) {
+                  relay_data_out$.next(outputCrate);
+                  relay_ctrl_out$.next(ctrlSignal);
+                }
+
+                if (outputDecision.terminate) {
+                  stopAwaitLoop({
+                    terminationCrate: outputCrate,
+                    terminationCtrlSignal: ctrlSignal,
+                  });
+                  return true;
+                }
+
+                if (outputDecision.selfIterate && !is_loop_stopped && !is_loop_terminated) {
+                  markTimeoutReset();
+                  restartForeverTimeout();
+
+                  Promise.resolve().then(() => {
+                    if (is_loop_stopped || is_loop_terminated) return;
+                    loopymetadata$.next(cloneLeafCrate(outputCrate));
+                    loopymetactrl$.next(ctrlSignal);
+                  });
+                }
+
+                return false;
               }),
               takeUntil(loopystopper$),
             )
@@ -1529,7 +1697,11 @@ const _leafloopyspell = {
               restartForeverTimeout();
 
               const ctrlSignal = getCurrentCtrlSignal();
-              loopymetadata$.next(_data_in);
+              const normalizedUpstreamInput = normalizeUpstreamIterationInput(
+                _data_in,
+                UNKNOWN_ORIGIN_TAG,
+              );
+              loopymetadata$.next(normalizedUpstreamInput);
               loopymetactrl$.next(ctrlSignal);
             },
             error: (_error) => {
