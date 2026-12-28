@@ -223,28 +223,39 @@ describe("leafloopyspell forever runtime", () => {
     expect(outputs).toEqual(["one"]);
   });
 
-  it("runs iterate-labelled lambda serially with indexed feedback bottles", async () => {
+  it("normalizes iterate inputs to crates, carries feedback, and unsubscribes after the final iteration", async () => {
     const seenInputs = [];
     etaReduceLambdaGraphs.mockResolvedValue({
       _default: (input$objArr, controlflow$obj) => ({
         _stream: input$objArr[0]._stream.pipe(
           map((value) => {
             seenInputs.push(value);
-            return [...value._content, 0];
+            return {
+              iteration: seenInputs.length,
+              signalCount: Array.isArray(value?.signal) ? value.signal.length : 0,
+            };
           }),
         ),
         _control: { _stream: controlflow$obj._stream },
       }),
-      "iterate:2": {},
+      "iterate:3": {},
     });
 
+    const refnode = "node-loopy";
     const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
-      refnode: "node-1",
+      refnode,
       refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
       nodelambda: [],
       contextuallambda: [],
     });
-    const dataIn$ = new Subject();
+    let upstream;
+    let unsubscribed = false;
+    const dataIn$ = new Observable((subscriber) => {
+      upstream = subscriber;
+      return () => {
+        unsubscribed = true;
+      };
+    });
     const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
       _stream: new Subject(),
       _config: {},
@@ -256,22 +267,43 @@ describe("leafloopyspell forever runtime", () => {
       .pipe(withLatestFrom(output$obj._stream))
       .subscribe(([, value]) => pairedOutputs.push(value));
 
-    dataIn$.next(doBottle("feedback", [0, 0]));
-    await vi.waitFor(() => expect(outputs).toEqual([[0, 0, 0, 0]]));
-    dataIn$.next(doBottle("feedback", [0]));
-    await vi.waitFor(() =>
-      expect(outputs).toEqual([
-        [0, 0, 0, 0],
-        [0, 0, 0],
-      ]),
-    );
+    upstream.next(doBottle("signal", { sequence: 1 }));
+    upstream.next({
+      _cratelabel: { tag: "upstream-crate" },
+      signal: [doBottle("signal", { sequence: 2 }, { tag: "source-2" })],
+    });
+    upstream.next({
+      _cratelabel: {},
+      signal: [doBottle("signal", { sequence: 3 })],
+    });
+
+    await vi.waitFor(() => expect(outputs).toHaveLength(1));
+    expect(unsubscribed).toBe(true);
+
+    upstream.next({
+      _cratelabel: {},
+      signal: [doBottle("signal", { sequence: 4 }, { tag: "source-4" })],
+    });
+    expect(outputs).toHaveLength(1);
     expect(pairedOutputs).toEqual(outputs);
-    expect(seenInputs).toEqual([
-      doBottle("feedback", [0, 0]),
-      doBottle("feedback", [0, 0, 0], { index: 0 }),
-      doBottle("feedback", [0]),
-      doBottle("feedback", [0, 0], { index: 0 }),
-    ]);
+
+    expect(seenInputs).toHaveLength(3);
+    expect(seenInputs[0]).toMatchObject({
+      signal: [doBottle("signal", { sequence: 1 }, { tag: "unknown-origin" })],
+    });
+    expect(seenInputs[0].feedback).toBeUndefined();
+    expect(seenInputs[1]).toMatchObject({
+      signal: [doBottle("signal", { sequence: 2 }, { tag: "source-2" })],
+      feedback: [doBottle("feedback", { iteration: 1, signalCount: 1 }, { tag: refnode })],
+    });
+    expect(seenInputs[2]).toMatchObject({
+      signal: [doBottle("signal", { sequence: 3 }, { tag: "unknown-origin" })],
+      feedback: [doBottle("feedback", { iteration: 2, signalCount: 1 }, { tag: refnode })],
+    });
+    expect(outputs[0]).toMatchObject({
+      signal: [doBottle("signal", { sequence: 3 }, { tag: "unknown-origin" })],
+      feedback: [doBottle("feedback", { iteration: 3, signalCount: 1 }, { tag: refnode })],
+    });
   });
   beforeEach(() => {
     vi.useFakeTimers();

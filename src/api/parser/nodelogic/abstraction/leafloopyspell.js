@@ -13,7 +13,7 @@ import {
 import { mergeDataflows } from "../../../utils/leafdataflow.js";
 import { from, timer, BehaviorSubject, ReplaySubject, Subject, Observable } from "rxjs";
 //import { red } from '@mui/material/colors';
-import { isPositiveWholeNumberStr } from "../../predicates.js";
+import { isBottle, isPositiveWholeNumberStr } from "../../predicates.js";
 import { driveDataflowByCtrlflow, executeLEAFLogic } from "../../leaf.js";
 import { doBottle } from "../datautils/bottling.js";
 import { resolveRuntimeExecutionPolicy } from "../../runtime/policyExecution.js";
@@ -59,6 +59,112 @@ const AWAIT_LABEL_REGEX = /^await(?::([0-9]*\.?[0-9]+)([smh]))?$/i;
 const AWAIT_LABEL_PREFIX_REGEX = /^await(?:[:].*)?$/i;
 const ITERATE_LABEL_REGEX = /^iterate:([1-9][0-9]*)$/;
 const MAX_ITERATION_COUNT = 10000;
+const UNKNOWN_ORIGIN_TAG = "unknown-origin";
+
+const isObjectRecord = (value) =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+const isBottleArray = (value) => Array.isArray(value) && value.every((entry) => isBottle(entry));
+
+const isLeafCrate = (value) => {
+  if (!isObjectRecord(value)) return false;
+  if (!("_cratelabel" in value)) return false;
+  return Object.entries(value)
+    .filter(([key]) => key !== "_cratelabel")
+    .every(([, crateEntry]) => isBottle(crateEntry) || isBottleArray(crateEntry));
+};
+
+const withBottleTag = (candidateBottle, fallbackTag = UNKNOWN_ORIGIN_TAG) => {
+  if (!isBottle(candidateBottle)) return candidateBottle;
+  const label = isObjectRecord(candidateBottle._label) ? candidateBottle._label : {};
+  const tag =
+    typeof label.tag === "string" && label.tag.trim().length > 0 ? label.tag : `${fallbackTag}`;
+  return {
+    ...candidateBottle,
+    _label: {
+      ...label,
+      tag,
+    },
+  };
+};
+
+const appendBottleToCrate = (crate, candidateBottle, fallbackTag = UNKNOWN_ORIGIN_TAG) => {
+  const taggedBottle = withBottleTag(candidateBottle, fallbackTag);
+  if (!isBottle(taggedBottle)) return crate;
+  const nextCrate = crate;
+  const key = taggedBottle._bname;
+  const existing = nextCrate[key];
+  if (Array.isArray(existing)) {
+    nextCrate[key] = [...existing, taggedBottle];
+  } else if (existing !== undefined) {
+    nextCrate[key] = [existing, taggedBottle].filter((entry) => isBottle(entry));
+  } else {
+    nextCrate[key] = [taggedBottle];
+  }
+  return nextCrate;
+};
+
+const setBottleInCrate = (crate, candidateBottle, fallbackTag = UNKNOWN_ORIGIN_TAG) => {
+  const taggedBottle = withBottleTag(candidateBottle, fallbackTag);
+  if (!isBottle(taggedBottle)) return crate;
+  crate[taggedBottle._bname] = [taggedBottle];
+  return crate;
+};
+
+const cloneLeafCrate = (crate) => {
+  if (!isObjectRecord(crate)) return { _cratelabel: {} };
+  const cloned = {
+    _cratelabel: isObjectRecord(crate._cratelabel) ? { ...crate._cratelabel } : {},
+  };
+  Object.entries(crate)
+    .filter(([key]) => key !== "_cratelabel")
+    .forEach(([key, value]) => {
+      cloned[key] = Array.isArray(value) ? [...value] : value;
+    });
+  return cloned;
+};
+
+const normalizeInputToCrate = (input, fallbackTag = UNKNOWN_ORIGIN_TAG) => {
+  const normalizedCrate = { _cratelabel: {} };
+  const collectIntoCrate = (candidate) => {
+    if (candidate === undefined || candidate === null) return;
+
+    if (Array.isArray(candidate)) {
+      candidate.forEach((entry) => collectIntoCrate(entry));
+      return;
+    }
+
+    if (isLeafCrate(candidate)) {
+      const crateLabel = candidate._cratelabel;
+      if (isObjectRecord(crateLabel)) {
+        normalizedCrate._cratelabel = {
+          ...normalizedCrate._cratelabel,
+          ...crateLabel,
+        };
+      }
+      Object.entries(candidate)
+        .filter(([key]) => key !== "_cratelabel")
+        .forEach(([, crateEntry]) => {
+          if (Array.isArray(crateEntry)) {
+            crateEntry.forEach((entry) => appendBottleToCrate(normalizedCrate, entry, fallbackTag));
+          } else {
+            appendBottleToCrate(normalizedCrate, crateEntry, fallbackTag);
+          }
+        });
+      return;
+    }
+
+    if (isBottle(candidate)) {
+      appendBottleToCrate(normalizedCrate, candidate, fallbackTag);
+      return;
+    }
+
+    appendBottleToCrate(normalizedCrate, doBottle("inport", candidate, { tag: fallbackTag }), fallbackTag);
+  };
+
+  collectIntoCrate(input);
+  return normalizedCrate;
+};
 
 const parseTimeoutLabel = (dict, prefixRegex, labelRegex, defaultConfig) => {
   if (!dict || typeof dict !== "object") return defaultConfig;
@@ -361,24 +467,44 @@ const _leafloopyspell = {
           const outputCtrl$ = new Subject();
           const output$obj = {
             _stream: new Observable((subscriber) => {
+              let currentIteration = 0;
+              let previousFeedbackBottle;
+
               const controlSub = controlflow$obj._stream.subscribe({
                 error: (error) => subscriber.error(error),
               });
               const inputSub = input$obj._stream
                 .pipe(
+                  take(iterateCount),
                   concatMap(async (input) => {
-                    let current = input;
-                    for (let index = 0; index < iterateCount; index += 1) {
-                      const result = await executeLEAFLogic(
-                        reduced_lambda_obj._default,
-                        current,
-                        controlflow$obj?._config,
-                        refnode,
-                      );
-                      current = doBottle("feedback", result, { index });
+                    currentIteration += 1;
+
+                    const inputCrate = normalizeInputToCrate(input, UNKNOWN_ORIGIN_TAG);
+                    const iterationInputCrate = cloneLeafCrate(inputCrate);
+
+                    if (previousFeedbackBottle) {
+                      setBottleInCrate(iterationInputCrate, previousFeedbackBottle, refnode);
                     }
-                    return current._content;
+
+                    const result = await executeLEAFLogic(
+                      reduced_lambda_obj._default,
+                      iterationInputCrate,
+                      controlflow$obj?._config,
+                      refnode,
+                    );
+
+                    const feedbackBottle = doBottle("feedback", result, { tag: refnode });
+                    previousFeedbackBottle = feedbackBottle;
+
+                    if (currentIteration === iterateCount) {
+                      const finalOutputCrate = cloneLeafCrate(iterationInputCrate);
+                      setBottleInCrate(finalOutputCrate, feedbackBottle, refnode);
+                      return finalOutputCrate;
+                    }
+
+                    return undefined;
                   }),
+                  filter((value) => value !== undefined),
                 )
                 .subscribe({
                   next: (value) => {
