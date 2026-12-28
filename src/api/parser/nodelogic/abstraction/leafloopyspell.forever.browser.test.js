@@ -91,6 +91,16 @@ const makeAwaitAtLeastLeafLogic = (threshold) => (input$objArr, controlflow$obj)
   },
 });
 
+const isTerminationCrate = (value) =>
+  value !== null &&
+  typeof value === "object" &&
+  Array.isArray(value.termination) &&
+  value.termination.length > 0;
+
+const getNonTerminationOutputs = (values) => values.filter((value) => !isTerminationCrate(value));
+
+const getTerminationCrate = (values) => values.find((value) => isTerminationCrate(value));
+
 describe("leafloopyspell forever runtime", () => {
   it("subscribes to upstream data and emits each default lambda event without control ticks", async () => {
     etaReduceLambdaGraphs.mockResolvedValue({ _default: makeIdentityLeafLogic() });
@@ -307,8 +317,22 @@ describe("leafloopyspell forever runtime", () => {
 
     vi.advanceTimersByTime(1200);
     expect(unsubscribed).toBe(true);
+    expect(getTerminationCrate(outputs)).toMatchObject({
+      output: [doBottle("output", "one", { tag: "node-1" })],
+      termination: [
+        doBottle(
+          "termination",
+          {
+            mode: "forever",
+            reason: "timeout-elapsed",
+            timeoutMs: 1000,
+          },
+          { tag: "node-1" },
+        ),
+      ],
+    });
     upstream.next("two");
-    expect(outputs).toEqual(["one"]);
+    expect(getNonTerminationOutputs(outputs)).toEqual(["one"]);
   });
 
   it("normalizes iterate inputs to crates, carries feedback, and unsubscribes after the final iteration", async () => {
@@ -389,10 +413,180 @@ describe("leafloopyspell forever runtime", () => {
       feedback: [doBottle("feedback", { iteration: 2, signalCount: 1 }, { tag: refnode })],
     });
     expect(outputs[0]).toEqual({
-      iteration: 3,
-      signalCount: 1,
+      _cratelabel: {},
+      output: [doBottle("output", { iteration: 3, signalCount: 1 }, { tag: refnode })],
+      termination: [
+        doBottle(
+          "termination",
+          {
+            mode: "iterate",
+            reason: "iterate-count-reached",
+            iteration: 3,
+            iterateCount: 3,
+          },
+          { tag: refnode },
+        ),
+      ],
     });
   });
+
+  it("stops the upstream signal source before a fourth signal reaches loopyspell after iterate termination", async () => {
+    const seenInputs = [];
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: (input$objArr, controlflow$obj) => ({
+        _stream: input$objArr[0]._stream.pipe(
+          map((value) => {
+            seenInputs.push(value);
+            return seenInputs.length;
+          }),
+        ),
+        _control: { _stream: controlflow$obj._stream },
+      }),
+      "iterate:3": {},
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-loopy",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    let emittedSignalCount = 0;
+    let unsubscribed = false;
+    const dataIn$ = new Observable((subscriber) => {
+      let sequence = 0;
+      const timer = setInterval(() => {
+        sequence += 1;
+        emittedSignalCount += 1;
+        subscriber.next(doBottle("signal", { sequence }, { tag: "signal-node" }));
+      }, 1000);
+
+      return () => {
+        clearInterval(timer);
+        unsubscribed = true;
+      };
+    });
+
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: new Subject(),
+      _config: {},
+    });
+    const outputs = [];
+    output$obj._stream.subscribe((value) => outputs.push(value));
+
+    await vi.advanceTimersByTimeAsync(3500);
+    await vi.waitFor(() => expect(outputs).toHaveLength(1));
+
+    expect(unsubscribed).toBe(true);
+    expect(emittedSignalCount).toBe(3);
+    expect(seenInputs).toHaveLength(3);
+    expect(outputs[0]).toMatchObject({
+      output: [doBottle("output", 3, { tag: "node-loopy" })],
+      termination: [
+        doBottle(
+          "termination",
+          {
+            mode: "iterate",
+            reason: "iterate-count-reached",
+            iteration: 3,
+            iterateCount: 3,
+          },
+          { tag: "node-loopy" },
+        ),
+      ],
+    });
+
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(emittedSignalCount).toBe(3);
+    expect(seenInputs).toHaveLength(3);
+  });
+
+  it("completes downstream flow for the final iterate emission after upstream unsubscribes", async () => {
+    const seenInputs = [];
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: (input$objArr, controlflow$obj) => ({
+        _stream: input$objArr[0]._stream.pipe(
+          map((value) => {
+            seenInputs.push(value);
+            return seenInputs.length;
+          }),
+        ),
+        _control: { _stream: controlflow$obj._stream },
+      }),
+      "iterate:3": {},
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-loopy",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    let emittedSignalCount = 0;
+    let unsubscribed = false;
+    const dataIn$ = new Observable((subscriber) => {
+      let sequence = 0;
+      const timer = setInterval(() => {
+        sequence += 1;
+        emittedSignalCount += 1;
+        subscriber.next(doBottle("signal", { sequence }, { tag: "signal-node" }));
+      }, 1000);
+
+      return () => {
+        clearInterval(timer);
+        unsubscribed = true;
+      };
+    });
+
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: new Subject(),
+      _config: {},
+    });
+
+    const downstream = [];
+    let downstreamCompleted = false;
+    output$obj._stream.subscribe({
+      next: (crate) => {
+        downstream.push({
+          event: "next",
+          output: crate?.output?.[0]?._content,
+          termination: crate?.termination?.[0]?._content,
+          unsubscribed,
+        });
+      },
+      complete: () => {
+        downstreamCompleted = true;
+        downstream.push({ event: "complete", unsubscribed });
+      },
+    });
+
+    await vi.advanceTimersByTimeAsync(3500);
+    await vi.waitFor(() => expect(downstreamCompleted).toBe(true));
+
+    expect(unsubscribed).toBe(true);
+    expect(emittedSignalCount).toBe(3);
+    expect(seenInputs).toHaveLength(3);
+    expect(downstream).toEqual([
+      {
+        event: "next",
+        output: 3,
+        termination: {
+          mode: "iterate",
+          reason: "iterate-count-reached",
+          iteration: 3,
+          iterateCount: 3,
+        },
+        unsubscribed: true,
+      },
+      { event: "complete", unsubscribed: true },
+    ]);
+
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(emittedSignalCount).toBe(3);
+  });
+
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-01-01T00:00:10.000Z"));
@@ -447,7 +641,21 @@ describe("leafloopyspell forever runtime", () => {
     expect(outputs).toEqual(["one"]);
 
     vi.advanceTimersByTime(1200);
-    expect(outputs).toEqual(["one"]);
+    expect(getNonTerminationOutputs(outputs)).toEqual(["one"]);
+    expect(getTerminationCrate(outputs)).toMatchObject({
+      output: [doBottle("output", "one", { tag: "node-1" })],
+      termination: [
+        doBottle(
+          "termination",
+          {
+            mode: "forever",
+            reason: "timeout-elapsed",
+            timeoutMs: 1000,
+          },
+          { tag: "node-1" },
+        ),
+      ],
+    });
   });
 
   it("emits incoming forever events immediately and stops on timeout", async () => {
@@ -492,11 +700,25 @@ describe("leafloopyspell forever runtime", () => {
     expect(outputs).toEqual(["one", "two"]);
 
     vi.advanceTimersByTime(1200);
-    expect(outputs).toEqual(["one", "two"]);
+    expect(getNonTerminationOutputs(outputs)).toEqual(["one", "two"]);
+    expect(getTerminationCrate(outputs)).toMatchObject({
+      output: [doBottle("output", "two", { tag: "node-1" })],
+      termination: [
+        doBottle(
+          "termination",
+          {
+            mode: "forever",
+            reason: "timeout-elapsed",
+            timeoutMs: 1000,
+          },
+          { tag: "node-1" },
+        ),
+      ],
+    });
     expect(controlSignals.length).toBeGreaterThan(0);
 
     emit("three", 250);
-    expect(outputs).toEqual(["one", "two"]);
+    expect(getNonTerminationOutputs(outputs)).toEqual(["one", "two"]);
   });
 
   it("resets forever timeout window while emitting events", async () => {
@@ -539,10 +761,24 @@ describe("leafloopyspell forever runtime", () => {
     expect(outputs).toEqual(["one", "two", "three", "four"]);
 
     vi.advanceTimersByTime(1200);
-    expect(outputs).toEqual(["one", "two", "three", "four"]);
+    expect(getNonTerminationOutputs(outputs)).toEqual(["one", "two", "three", "four"]);
+    expect(getTerminationCrate(outputs)).toMatchObject({
+      output: [doBottle("output", "four", { tag: "node-1" })],
+      termination: [
+        doBottle(
+          "termination",
+          {
+            mode: "forever",
+            reason: "timeout-elapsed",
+            timeoutMs: 1000,
+          },
+          { tag: "node-1" },
+        ),
+      ],
+    });
     emit("five");
 
-    expect(outputs).toEqual(["one", "two", "three", "four"]);
+    expect(getNonTerminationOutputs(outputs)).toEqual(["one", "two", "three", "four"]);
   });
 
   it("keeps emitting new data after first control event in forever mode", async () => {
@@ -587,12 +823,26 @@ describe("leafloopyspell forever runtime", () => {
     expect(outputs).toEqual(["one", "two", "three"]);
 
     vi.advanceTimersByTime(1200);
-    expect(outputs).toEqual(["one", "two", "three"]);
+    expect(getNonTerminationOutputs(outputs)).toEqual(["one", "two", "three"]);
+    expect(getTerminationCrate(outputs)).toMatchObject({
+      output: [doBottle("output", "three", { tag: "node-1" })],
+      termination: [
+        doBottle(
+          "termination",
+          {
+            mode: "forever",
+            reason: "timeout-elapsed",
+            timeoutMs: 1000,
+          },
+          { tag: "node-1" },
+        ),
+      ],
+    });
     expect(controlSignals.length).toBeGreaterThan(0);
     dataIn$.next("four");
     vi.advanceTimersByTime(10);
 
-    expect(outputs).toEqual(["one", "two", "three"]);
+    expect(getNonTerminationOutputs(outputs)).toEqual(["one", "two", "three"]);
   });
 
   it("emits live Subject data after arming forever mode", async () => {
@@ -632,7 +882,21 @@ describe("leafloopyspell forever runtime", () => {
     expect(outputs).toEqual(["one", "two"]);
 
     vi.advanceTimersByTime(1200);
-    expect(outputs).toEqual(["one", "two"]);
+    expect(getNonTerminationOutputs(outputs)).toEqual(["one", "two"]);
+    expect(getTerminationCrate(outputs)).toMatchObject({
+      output: [doBottle("output", "two", { tag: "node-1" })],
+      termination: [
+        doBottle(
+          "termination",
+          {
+            mode: "forever",
+            reason: "timeout-elapsed",
+            timeoutMs: 1000,
+          },
+          { tag: "node-1" },
+        ),
+      ],
+    });
   });
 
   it("does not replay control-only events in forever mode", async () => {
@@ -677,12 +941,26 @@ describe("leafloopyspell forever runtime", () => {
     expect(outputs).toEqual(["seed"]);
 
     vi.advanceTimersByTime(1200);
-    expect(outputs).toEqual(["seed"]);
+    expect(getNonTerminationOutputs(outputs)).toEqual(["seed"]);
+    expect(getTerminationCrate(outputs)).toMatchObject({
+      output: [doBottle("output", "seed", { tag: "node-1" })],
+      termination: [
+        doBottle(
+          "termination",
+          {
+            mode: "forever",
+            reason: "timeout-elapsed",
+            timeoutMs: 1000,
+          },
+          { tag: "node-1" },
+        ),
+      ],
+    });
     expect(controlSignals.length).toBeGreaterThan(0);
     ctrlIn$.next({ event: "click-after-timeout" });
     vi.advanceTimersByTime(10);
 
-    expect(outputs).toEqual(["seed"]);
+    expect(getNonTerminationOutputs(outputs)).toEqual(["seed"]);
   });
 
   it("keeps elementio payload in dataflow while controlflow remains trigger-only", async () => {
@@ -947,7 +1225,21 @@ describe("leafloopyspell forever runtime", () => {
 
     vi.advanceTimersByTime(1200);
 
-    expect(outputs).toEqual(["one", "two"]);
+    expect(getNonTerminationOutputs(outputs)).toEqual(["one", "two"]);
+    expect(getTerminationCrate(outputs)).toMatchObject({
+      output: [doBottle("output", "two", { tag: "node-1" })],
+      termination: [
+        doBottle(
+          "termination",
+          {
+            mode: "forever",
+            reason: "timeout-elapsed",
+            timeoutMs: 1000,
+          },
+          { tag: "node-1" },
+        ),
+      ],
+    });
   });
 
   it("runs forever mode from data events and stops on timeout", async () => {
@@ -983,11 +1275,25 @@ describe("leafloopyspell forever runtime", () => {
     expect(outputs).toEqual(["one", "two"]);
 
     vi.advanceTimersByTime(1200);
-    expect(outputs).toEqual(["one", "two"]);
+    expect(getNonTerminationOutputs(outputs)).toEqual(["one", "two"]);
+    expect(getTerminationCrate(outputs)).toMatchObject({
+      output: [doBottle("output", "two", { tag: "node-1" })],
+      termination: [
+        doBottle(
+          "termination",
+          {
+            mode: "forever",
+            reason: "timeout-elapsed",
+            timeoutMs: 1000,
+          },
+          { tag: "node-1" },
+        ),
+      ],
+    });
     dataIn$.next("three");
     vi.advanceTimersByTime(10);
 
-    expect(outputs).toEqual(["one", "two"]);
+    expect(getNonTerminationOutputs(outputs)).toEqual(["one", "two"]);
   });
 
   it("runs await branch with reactive _default output until timeout", async () => {
@@ -1027,7 +1333,21 @@ describe("leafloopyspell forever runtime", () => {
     expect(outputs).toEqual(["one", "two"]);
 
     vi.advanceTimersByTime(60010);
-    expect(outputs).toEqual(["one", "two"]);
+    expect(getNonTerminationOutputs(outputs)).toEqual(["one", "two"]);
+    expect(getTerminationCrate(outputs)).toMatchObject({
+      output: [doBottle("output", "two", { tag: "node-1" })],
+      termination: [
+        doBottle(
+          "termination",
+          {
+            mode: "await",
+            reason: "timeout-elapsed",
+            timeoutMs: 60000,
+          },
+          { tag: "node-1" },
+        ),
+      ],
+    });
   });
 
   it("runs await mode from data events and stops on timeout", async () => {
@@ -1065,11 +1385,25 @@ describe("leafloopyspell forever runtime", () => {
     expect(outputs).toEqual(["one", "two"]);
 
     vi.advanceTimersByTime(1200);
-    expect(outputs).toEqual(["one", "two"]);
+    expect(getNonTerminationOutputs(outputs)).toEqual(["one", "two"]);
+    expect(getTerminationCrate(outputs)).toMatchObject({
+      output: [doBottle("output", "two", { tag: "node-1" })],
+      termination: [
+        doBottle(
+          "termination",
+          {
+            mode: "await",
+            reason: "timeout-elapsed",
+            timeoutMs: 1000,
+          },
+          { tag: "node-1" },
+        ),
+      ],
+    });
     dataIn$.next("three");
     vi.advanceTimersByTime(10);
 
-    expect(outputs).toEqual(["one", "two"]);
+    expect(getNonTerminationOutputs(outputs)).toEqual(["one", "two"]);
   });
 
   it("runs await+bypass with immediate inport emission and exits when await condition is met", async () => {
@@ -1134,7 +1468,21 @@ describe("leafloopyspell forever runtime", () => {
     dataIn$.next("three");
     vi.advanceTimersByTime(10);
 
-    expect(outputs).toEqual(["one", "stop"]);
+    expect(getNonTerminationOutputs(outputs)).toEqual(["one", "stop"]);
+    expect(getTerminationCrate(outputs)).toMatchObject({
+      output: [doBottle("output", "stop", { tag: "node-1" })],
+      termination: [
+        doBottle(
+          "termination",
+          {
+            mode: "await",
+            reason: "await-condition-met",
+            timeoutMs: 1000,
+          },
+          { tag: "node-1" },
+        ),
+      ],
+    });
     expect(lambdaInputs).toEqual(["one", "stop"]);
   });
 
@@ -1517,6 +1865,20 @@ describe("leafloopyspell forever runtime", () => {
     vi.advanceTimersByTime(1200);
 
     expect(invocationCount).toBe(1);
-    expect(outputs).toEqual([doBottle("empty_bottle", "empty_data")]);
+    expect(getNonTerminationOutputs(outputs)).toEqual([doBottle("empty_bottle", "empty_data")]);
+    expect(getTerminationCrate(outputs)).toMatchObject({
+      empty_bottle: [doBottle("empty_bottle", "empty_data", { tag: "node-1" })],
+      termination: [
+        doBottle(
+          "termination",
+          {
+            mode: "await",
+            reason: "timeout-elapsed",
+            timeoutMs: 1000,
+          },
+          { tag: "node-1" },
+        ),
+      ],
+    });
   });
 });

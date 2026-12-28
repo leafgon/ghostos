@@ -11,7 +11,7 @@ import {
   finalize,
 } from "rxjs/operators";
 import { mergeDataflows } from "../../../utils/leafdataflow.js";
-import { from, timer, BehaviorSubject, ReplaySubject, Subject, Observable } from "rxjs";
+import { from, timer, merge, BehaviorSubject, ReplaySubject, Subject, Observable } from "rxjs";
 //import { red } from '@mui/material/colors';
 import { isBottle, isPositiveWholeNumberStr } from "../../predicates.js";
 import { driveDataflowByCtrlflow, executeLEAFLogic } from "../../leaf.js";
@@ -164,6 +164,65 @@ const normalizeInputToCrate = (input, fallbackTag = UNKNOWN_ORIGIN_TAG) => {
 
   collectIntoCrate(input);
   return normalizedCrate;
+};
+
+const normalizeOutputToCrate = (output, fallbackTag = UNKNOWN_ORIGIN_TAG) => {
+  const normalizedCrate = { _cratelabel: {} };
+  const collectIntoCrate = (candidate) => {
+    if (candidate === undefined || candidate === null) return;
+
+    if (Array.isArray(candidate)) {
+      candidate.forEach((entry) => collectIntoCrate(entry));
+      return;
+    }
+
+    if (isLeafCrate(candidate)) {
+      const crateLabel = candidate._cratelabel;
+      if (isObjectRecord(crateLabel)) {
+        normalizedCrate._cratelabel = {
+          ...normalizedCrate._cratelabel,
+          ...crateLabel,
+        };
+      }
+      Object.entries(candidate)
+        .filter(([key]) => key !== "_cratelabel")
+        .forEach(([, crateEntry]) => {
+          if (Array.isArray(crateEntry)) {
+            crateEntry.forEach((entry) => appendBottleToCrate(normalizedCrate, entry, fallbackTag));
+          } else {
+            appendBottleToCrate(normalizedCrate, crateEntry, fallbackTag);
+          }
+        });
+      return;
+    }
+
+    if (isBottle(candidate)) {
+      appendBottleToCrate(normalizedCrate, candidate, fallbackTag);
+      return;
+    }
+
+    appendBottleToCrate(normalizedCrate, doBottle("output", candidate, { tag: fallbackTag }), fallbackTag);
+  };
+
+  collectIntoCrate(output);
+  return normalizedCrate;
+};
+
+const withTerminationBottle = ({ outputCrate, terminationInfo, refnode } = {}) => {
+  const normalizedCrate = isLeafCrate(outputCrate)
+    ? cloneLeafCrate(outputCrate)
+    : normalizeOutputToCrate(outputCrate, refnode);
+  if (!terminationInfo) return normalizedCrate;
+
+  const terminationBottle = doBottle("termination", terminationInfo, { tag: refnode });
+  setBottleInCrate(normalizedCrate, terminationBottle, refnode);
+  return normalizedCrate;
+};
+
+const resolveLoopMode = ({ hasAwaitLabel, isForeverMode } = {}) => {
+  if (hasAwaitLabel) return "await";
+  if (isForeverMode) return "forever";
+  return "iterate";
 };
 
 const parseTimeoutLabel = (dict, prefixRegex, labelRegex, defaultConfig) => {
@@ -497,7 +556,17 @@ const _leafloopyspell = {
                     previousFeedbackBottle = feedbackBottle;
 
                     if (currentIteration === iterateCount) {
-                      return result;
+                      const normalizedOutputCrate = normalizeOutputToCrate(result, refnode);
+                      return withTerminationBottle({
+                        outputCrate: normalizedOutputCrate,
+                        terminationInfo: {
+                          mode: "iterate",
+                          reason: "iterate-count-reached",
+                          iteration: currentIteration,
+                          iterateCount,
+                        },
+                        refnode,
+                      });
                     }
 
                     return undefined;
@@ -983,6 +1052,11 @@ const _leafloopyspell = {
                   let ctrl_in_cache = undefined;
                   let is_loop_stopped = false;
                   let forever_timeout_subs = undefined;
+                  let latestDataOutput = undefined;
+                  const loopMode = resolveLoopMode({
+                    hasAwaitLabel,
+                    isForeverMode: is_forever,
+                  });
 
                   const getCurrentCtrlSignal = () =>
                     ctrl_in_cache === undefined ? synthetic_ctrl_signal : ctrl_in_cache;
@@ -994,7 +1068,11 @@ const _leafloopyspell = {
                     forever_timeout_subs = undefined;
                   };
 
-                  const stopAwaitBypassLoop = () => {
+                  const stopAwaitBypassLoop = ({
+                    terminationReason,
+                    terminationOutput,
+                    terminationCtrlSignal,
+                  } = {}) => {
                     if (is_loop_stopped) return;
                     is_loop_stopped = true;
                     clearForeverTimeout();
@@ -1002,6 +1080,29 @@ const _leafloopyspell = {
                     ctrl_input_subs?.unsubscribe();
                     lambdaDataSub?.unsubscribe();
                     lambdaControlSub?.unsubscribe();
+
+                    if (terminationReason) {
+                      const terminationCrate = withTerminationBottle({
+                        outputCrate: normalizeOutputToCrate(
+                          terminationOutput === undefined ? latestDataOutput : terminationOutput,
+                          refnode,
+                        ),
+                        terminationInfo: {
+                          mode: loopMode,
+                          reason: terminationReason,
+                          timeoutMs: awaitLoopTimeoutConfig.timeoutMs,
+                        },
+                        refnode,
+                      });
+
+                      subscriber.next(terminationCrate);
+                      outputControl$.next(
+                        terminationCtrlSignal === undefined
+                          ? getCurrentCtrlSignal()
+                          : terminationCtrlSignal,
+                      );
+                      subscriber.complete();
+                    }
                   };
 
                   const restartForeverTimeout = () => {
@@ -1011,7 +1112,7 @@ const _leafloopyspell = {
                       console.log(
                         "leafloopyspell await/forever timeout reached, stopping bypass loop...",
                       );
-                      stopAwaitBypassLoop();
+                      stopAwaitBypassLoop({ terminationReason: "timeout-elapsed" });
                     });
                   };
 
@@ -1031,7 +1132,11 @@ const _leafloopyspell = {
                       )
                       .then((should_exit) => {
                         if (should_exit) {
-                          stopAwaitBypassLoop();
+                          stopAwaitBypassLoop({
+                            terminationReason: "await-condition-met",
+                            terminationOutput: dataOut,
+                            terminationCtrlSignal: ctrlSignal,
+                          });
                         }
                       })
                       .catch((error) => {
@@ -1077,6 +1182,7 @@ const _leafloopyspell = {
                       const ctrlSignal = getCurrentCtrlSignal();
                       restartForeverTimeout();
 
+                      latestDataOutput = _data_in;
                       subscriber.next(_data_in);
                       outputControl$.next(ctrlSignal);
 
@@ -1108,6 +1214,11 @@ const _leafloopyspell = {
           let is_loop_terminated = false;
           let ctrl_input_subs = undefined;
           let ctrl_in_cache = undefined;
+          let latestDataOutput = undefined;
+          const loopMode = resolveLoopMode({
+            hasAwaitLabel,
+            isForeverMode: is_forever,
+          });
           const hasStreamLabel = "stream" in reduced_lambda_obj;
 
           const synthetic_ctrl_signal = {
@@ -1155,17 +1266,51 @@ const _leafloopyspell = {
             op_subs = undefined;
           };
 
-          const stopAwaitLoop = () => {
+          const stopAwaitLoop = ({
+            terminationReason,
+            terminationOutput,
+            terminationCtrlSignal,
+          } = {}) => {
             if (is_loop_stopped) return;
             is_loop_stopped = true;
             is_loop_terminated = true;
             console.log("leafloopyspell exit condition met, stopping loopy spell subscription...");
+
+            if (terminationReason) {
+              const terminationCrate = withTerminationBottle({
+                outputCrate: normalizeOutputToCrate(
+                  terminationOutput === undefined ? latestDataOutput : terminationOutput,
+                  refnode,
+                ),
+                terminationInfo: {
+                  mode: loopMode,
+                  reason: terminationReason,
+                  timeoutMs: awaitLoopTimeoutConfig.timeoutMs,
+                },
+                refnode,
+              });
+              termination_data_out$.next(terminationCrate);
+              termination_ctrl_out$.next(
+                terminationCtrlSignal === undefined ? getCurrentCtrlSignal() : terminationCtrlSignal,
+              );
+            }
+
             stopDataInputStream();
             stopControlInputStream();
             stopLoopOutputStream();
             stopOutputControlDrive();
             clearForeverTimeout();
             loopystopper$.next();
+
+            relay_data_out$.complete();
+            relay_ctrl_out$.complete();
+            termination_data_out$.complete();
+            termination_ctrl_out$.complete();
+            await_data_input$.complete();
+            await_ctrl_input$.complete();
+            loopymetadata$.complete();
+            loopymetactrl$.complete();
+            loopystopper$.complete();
           };
 
           const restartForeverTimeout = () => {
@@ -1175,7 +1320,7 @@ const _leafloopyspell = {
               .pipe(takeUntil(loopystopper$))
               .subscribe(() => {
                 console.log("leafloopyspell forever timeout reached, stopping loopy spell...");
-                stopAwaitLoop();
+                stopAwaitLoop({ terminationReason: "timeout-elapsed" });
               });
           };
 
@@ -1209,6 +1354,8 @@ const _leafloopyspell = {
           let loopystopper$ = new Subject();
           const relay_data_out$ = new Subject();
           const relay_ctrl_out$ = new Subject();
+          const termination_data_out$ = new Subject();
+          const termination_ctrl_out$ = new Subject();
 
           let op_subs = undefined;
           let op_ctrl_drive_subs = undefined;
@@ -1272,6 +1419,7 @@ const _leafloopyspell = {
             .pipe(
               switchMap((_data_out) => {
                 const ctrlSignal = getCurrentCtrlSignal();
+                latestDataOutput = _data_out;
                 relay_data_out$.next(_data_out);
                 relay_ctrl_out$.next(ctrlSignal);
 
@@ -1299,9 +1447,14 @@ const _leafloopyspell = {
                   loop_started_at_ms,
                   awaitLoopTimeoutConfig,
                 );
-                const should_exit = Boolean(_exit_cond) || loop_timed_out;
+                const await_exit = Boolean(_exit_cond);
+                const should_exit = await_exit || loop_timed_out;
                 if (should_exit) {
-                  stopAwaitLoop();
+                  stopAwaitLoop({
+                    terminationReason: loop_timed_out ? "timeout-elapsed" : "await-condition-met",
+                    terminationOutput: latestDataOutput,
+                    terminationCtrlSignal: getCurrentCtrlSignal(),
+                  });
                 }
                 return should_exit;
               }),
@@ -1358,33 +1511,39 @@ const _leafloopyspell = {
           });
 
           const awaitOutput$obj = {
-            _stream: !(reduced_lambda_obj.final && "_default" in reduced_lambda_obj.final)
-              ? relay_data_out$.pipe(
-                  filter(
-                    (_outflow_data) =>
-                      JSON.stringify({ ..._outflow_data, _label: {} }) !==
-                      JSON.stringify(raceConditionError),
+            _stream: merge(
+              !(reduced_lambda_obj.final && "_default" in reduced_lambda_obj.final)
+                ? relay_data_out$.pipe(
+                    filter(
+                      (_outflow_data) =>
+                        JSON.stringify({ ..._outflow_data, _label: {} }) !==
+                        JSON.stringify(raceConditionError),
+                    ),
+                    map((_data_out) => _data_out),
+                    share(),
+                  )
+                : relay_data_out$.pipe(
+                    filter(
+                      (_outflow_data) =>
+                        JSON.stringify({ ..._outflow_data, _label: {} }) !==
+                        JSON.stringify(raceConditionError),
+                    ),
+                    switchMap((_data_out) => {
+                      return executeLEAFLogic(reduced_lambda_obj.final._default, _data_out);
+                    }),
+                    map((_data_out) => _data_out),
+                    share(),
                   ),
-                  map((_data_out) => _data_out),
-                  share(),
-                )
-              : relay_data_out$.pipe(
-                  filter(
-                    (_outflow_data) =>
-                      JSON.stringify({ ..._outflow_data, _label: {} }) !==
-                      JSON.stringify(raceConditionError),
-                  ),
-                  switchMap((_data_out) => {
-                    return executeLEAFLogic(reduced_lambda_obj.final._default, _data_out);
-                  }),
-                  map((_data_out) => _data_out),
+              termination_data_out$,
+            ).pipe(share()),
+            _control: {
+              _stream: merge(
+                relay_ctrl_out$.pipe(
+                  map((_ctrl_out) => _ctrl_out),
                   share(),
                 ),
-            _control: {
-              _stream: relay_ctrl_out$.pipe(
-                map((_ctrl_out) => _ctrl_out),
-                share(),
-              ),
+                termination_ctrl_out$.pipe(share()),
+              ).pipe(share()),
             },
           };
 
