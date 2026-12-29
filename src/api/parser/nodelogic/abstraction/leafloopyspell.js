@@ -1,4 +1,4 @@
-import { etaReduceLambdaGraphs } from "../../eta.js";
+import { etaReduceDataflowComponent, etaReduceLambdaGraphs } from "../../eta.js";
 import {
   map,
   withLatestFrom,
@@ -412,6 +412,83 @@ const resolveLoopyLambdaWithRetries = async ({
   return latestReducedLambda;
 };
 
+const resolveNodeLogicType = ({ etaTree, nodeuuid } = {}) => {
+  try {
+    return etaTree?.leafgraph?.graph?.dataflow?.getNodeAttributes(nodeuuid)?.leafnode?.data?.leaf
+      ?.logic?.type;
+  } catch {
+    return undefined;
+  }
+};
+
+const resolveLoopyDefaultLambdaSourceNode = ({ nodelambda, etaTree } = {}) => {
+  if (!Array.isArray(nodelambda) || nodelambda.length === 0) return undefined;
+
+  const candidates = nodelambda
+    .map((nodeuuid) => {
+      const componentMeta = etaTree?.graphcomponents?.components?.lut?.[nodeuuid];
+      if (!componentMeta || componentMeta.category !== "lambda") return undefined;
+
+      const nodeType = resolveNodeLogicType({ etaTree, nodeuuid });
+      if (nodeType === undefined || nodeType === "leaflabel") return undefined;
+
+      return {
+        nodeuuid,
+        componentMeta,
+        nodeType,
+      };
+    })
+    .filter((candidate) => candidate !== undefined);
+
+  if (candidates.length === 0) return undefined;
+
+  const preferred = candidates.find(
+    (candidate) =>
+      candidate.nodeType === "leafspell" && candidate.componentMeta.scope === "dataflow",
+  );
+  if (preferred) return preferred;
+
+  const dataflowScoped = candidates.find(
+    (candidate) => candidate.componentMeta.scope === "dataflow",
+  );
+  if (dataflowScoped) return dataflowScoped;
+
+  return candidates[0];
+};
+
+const resolveLoopyDefaultExecutor = async ({
+  refnode,
+  nodelambda,
+  contextuallambda,
+  etaTree,
+  reducedLambdaObj,
+} = {}) => {
+  const defaultExecutor = reducedLambdaObj?._default;
+  if (typeof defaultExecutor !== "function") return defaultExecutor;
+
+  const sourceNodeCandidate = resolveLoopyDefaultLambdaSourceNode({ nodelambda, etaTree });
+  if (!sourceNodeCandidate) return defaultExecutor;
+
+  const { nodeuuid: sourceNodeuuid, componentMeta } = sourceNodeCandidate;
+  if (componentMeta.scope !== "dataflow") return defaultExecutor;
+
+  const componentMembers =
+    etaTree?.graphcomponents?.components?.nodegroups?.[componentMeta.category]?.[componentMeta.idx];
+  if (!Array.isArray(componentMembers) || componentMembers.length === 0) return defaultExecutor;
+
+  try {
+    const componentExecutor = await etaReduceDataflowComponent({
+      refnode: sourceNodeuuid,
+      component_members: componentMembers,
+      contextuallambda,
+      etaTree,
+    });
+    return typeof componentExecutor === "function" ? componentExecutor : defaultExecutor;
+  } catch {
+    return defaultExecutor;
+  }
+};
+
 const hasNumericLoopLabel = (dict) =>
   Boolean(dict) && Object.keys(dict).some((key) => isPositiveWholeNumberStr(key));
 
@@ -533,6 +610,13 @@ const _leafloopyspell = {
         etaTree: lambdactrl.gos.etaTree,
         reducedLambdaObj: reduced_lambda_obj,
       });
+      const resolvedDefaultExecutor = await resolveLoopyDefaultExecutor({
+        refnode,
+        nodelambda,
+        contextuallambda,
+        etaTree: lambdactrl.gos.etaTree,
+        reducedLambdaObj: reduced_lambda_obj,
+      });
       if (["7b1f"].includes(refnode.slice(0, 4))) console.log("start debugging");
 
       const is_bypass = "bypass" in reduced_lambda_obj ? true : false;
@@ -557,6 +641,7 @@ const _leafloopyspell = {
       const loopThrottleGate = createThrottleGate();
 
       const hasDefaultLabel = reduced_lambda_obj && "_default" in reduced_lambda_obj;
+      const hasDefaultExecutor = typeof resolvedDefaultExecutor === "function";
       const awaitLabelKey = Object.keys(reduced_lambda_obj || {}).find((key) =>
         typeof key === "string" ? AWAIT_LABEL_PREFIX_REGEX.test(key.trim()) : false,
       );
@@ -580,7 +665,7 @@ const _leafloopyspell = {
         );
       }
 
-      if (iterateCount !== undefined && hasDefaultLabel) {
+      if (iterateCount !== undefined && hasDefaultExecutor) {
         return (input$objArr, controlflow$obj) => {
           const input$obj = mergeDataflows(input$objArr);
           const outputCtrl$ = new Subject();
@@ -592,6 +677,9 @@ const _leafloopyspell = {
               let upstreamCompleted = false;
               let inputSub;
               let controlSub;
+              let iterationPortSub;
+              const upstreamIterationPort$ = new Subject();
+              const selfIterationPort$ = new Subject();
               const pendingIterationCrates = [];
 
               const stopIterateLoop = () => {
@@ -599,6 +687,9 @@ const _leafloopyspell = {
                 isLoopStopped = true;
                 inputSub?.unsubscribe();
                 controlSub?.unsubscribe();
+                iterationPortSub?.unsubscribe();
+                upstreamIterationPort$.complete();
+                selfIterationPort$.complete();
                 subscriber.complete();
               };
 
@@ -620,6 +711,13 @@ const _leafloopyspell = {
                 outputCtrl$.next({ _label: { source: "leafloopyspell.iterate", refnode } });
               };
 
+              iterationPortSub = merge(upstreamIterationPort$, selfIterationPort$).subscribe({
+                next: (iterationInputCrate) => {
+                  enqueueIterationCrate(iterationInputCrate);
+                },
+                error: (error) => subscriber.error(error),
+              });
+
               const processIterationQueue = async () => {
                 if (isLoopStopped || isQueueProcessing) return;
                 isQueueProcessing = true;
@@ -630,7 +728,7 @@ const _leafloopyspell = {
                     currentIteration += 1;
 
                     const result = await executeLEAFLogic(
-                      reduced_lambda_obj._default,
+                      resolvedDefaultExecutor,
                       iterationInputCrate,
                       controlflow$obj?._config,
                       refnode,
@@ -667,7 +765,7 @@ const _leafloopyspell = {
                     }
 
                     if (outputDecision.selfIterate) {
-                      enqueueIterationCrate(cloneLeafCrate(outputCrate));
+                      selfIterationPort$.next(cloneLeafCrate(outputCrate));
                     }
                   }
                 } catch (error) {
@@ -687,7 +785,7 @@ const _leafloopyspell = {
                     input,
                     UNKNOWN_ORIGIN_TAG,
                   );
-                  enqueueIterationCrate(iterationInputCrate);
+                  upstreamIterationPort$.next(iterationInputCrate);
                 },
                 error: (error) => subscriber.error(error),
                 complete: () => {
@@ -700,6 +798,9 @@ const _leafloopyspell = {
                 isLoopStopped = true;
                 inputSub?.unsubscribe();
                 controlSub?.unsubscribe();
+                iterationPortSub?.unsubscribe();
+                upstreamIterationPort$.complete();
+                selfIterationPort$.complete();
               };
             }).pipe(share()),
             _control: { _stream: outputCtrl$ },
@@ -708,12 +809,12 @@ const _leafloopyspell = {
         };
       }
 
-      if (hasDefaultLabel && !shouldUseAwaitMode && is_bypass) {
+      if (hasDefaultExecutor && !shouldUseAwaitMode && is_bypass) {
         return (input$objArr, controlflow$obj) => {
           const inputBridge$ = new Subject();
           const controlBridge$ = new Subject();
           const outputControl$ = new Subject();
-          const lambdaOutput$obj = reduced_lambda_obj._default([{ _stream: inputBridge$ }], {
+          const lambdaOutput$obj = resolvedDefaultExecutor([{ _stream: inputBridge$ }], {
             ...controlflow$obj,
             _stream: controlBridge$,
           });
@@ -759,12 +860,12 @@ const _leafloopyspell = {
         };
       }
 
-      if (hasDefaultLabel && !shouldUseAwaitMode && !hasNumericLabel && !is_bypass) {
+      if (hasDefaultExecutor && !shouldUseAwaitMode && !hasNumericLabel && !is_bypass) {
         return (input$objArr, controlflow$obj) => {
           const inputBridge$ = new Subject();
           const controlBridge$ = new Subject();
           const outputControl$ = new Subject();
-          const lambdaOutput$obj = reduced_lambda_obj._default([{ _stream: inputBridge$ }], {
+          const lambdaOutput$obj = resolvedDefaultExecutor([{ _stream: inputBridge$ }], {
             ...controlflow$obj,
             _stream: controlBridge$,
           });
@@ -883,7 +984,7 @@ const _leafloopyspell = {
 
           //const consolidated_input$objArr = [combineDataflows(refnode, input$objArr)];
           //const consolidated_input$objArr = [{_stream: chronosDataflow(controlflow$obj._stream, input$objArr.map(_$obj=>_$obj._stream), false, CHRONOSTYPE_SYNC, {time: 10000}, TIMEOUTBEHAVIOR_BESTEFFORT, {codebase: 'leafloopyspell'})}];
-          if (!(reduced_lambda_obj && "_default" in reduced_lambda_obj)) {
+          if (!hasDefaultExecutor) {
             console.error(
               `LEAF Error: _leafloopyspell() called without a default dataflow component graph definition.`,
             );
@@ -1019,7 +1120,7 @@ const _leafloopyspell = {
             undefined,
             { ...node_context, metastep: "executing a loopy spell with idx " + idxcache },
             {
-              leaflogic: reduced_lambda_obj._default,
+              leaflogic: resolvedDefaultExecutor,
               datalogic: {
                 pre: preprocessfunc,
                 post: (_data) => {
@@ -1130,12 +1231,12 @@ const _leafloopyspell = {
             return defaultout$obj;
           }
 
-          if (hasDefaultLabel && is_bypass) {
+          if (hasDefaultExecutor && is_bypass) {
             const mergedinput$obj = mergeDataflows(input$objArr);
             const inputBridge$ = new Subject();
             const controlBridge$ = new Subject();
             const outputControl$ = new Subject();
-            const lambdaOutput$obj = reduced_lambda_obj._default([{ _stream: inputBridge$ }], {
+            const lambdaOutput$obj = resolvedDefaultExecutor([{ _stream: inputBridge$ }], {
               ...controlflow$obj,
               _stream: controlBridge$,
             });
@@ -1403,6 +1504,13 @@ const _leafloopyspell = {
             op_ctrl_drive_subs = undefined;
           };
 
+          const stopIterationPorts = () => {
+            if (iteration_port_subs !== undefined && !iteration_port_subs.closed) {
+              iteration_port_subs.unsubscribe();
+            }
+            iteration_port_subs = undefined;
+          };
+
           const stopLoopOutputStream = () => {
             if (op_subs !== undefined && !op_subs.closed) {
               op_subs.unsubscribe();
@@ -1451,6 +1559,7 @@ const _leafloopyspell = {
             stopControlInputStream();
             stopLoopOutputStream();
             stopOutputControlDrive();
+            stopIterationPorts();
             clearForeverTimeout();
             loopystopper$.next();
 
@@ -1460,6 +1569,8 @@ const _leafloopyspell = {
             termination_ctrl_out$.complete();
             await_data_input$.complete();
             await_ctrl_input$.complete();
+            upstreamIterationPort$.complete();
+            selfIterationPort$.complete();
             loopymetadata$.complete();
             loopymetactrl$.complete();
             loopystopper$.complete();
@@ -1508,6 +1619,8 @@ const _leafloopyspell = {
           let loopymetactrl$ = new Subject();
           let loopymetadata$ = new Subject();
           let loopystopper$ = new Subject();
+          const upstreamIterationPort$ = new Subject();
+          const selfIterationPort$ = new Subject();
           const relay_data_out$ = new Subject();
           const relay_ctrl_out$ = new Subject();
           const termination_data_out$ = new Subject();
@@ -1515,6 +1628,7 @@ const _leafloopyspell = {
 
           let op_subs = undefined;
           let op_ctrl_drive_subs = undefined;
+          let iteration_port_subs = undefined;
           const mergedinput$obj = mergeDataflows(input$objArr);
           let data_input_subs = undefined;
 
@@ -1541,7 +1655,7 @@ const _leafloopyspell = {
             undefined,
             { ...node_context, metastep: "executing a loopy spell with idx " + idxcache },
             {
-              leaflogic: hasDefaultLabel ? reduced_lambda_obj._default : undefined,
+              leaflogic: hasDefaultExecutor ? resolvedDefaultExecutor : undefined,
               datalogic: {
                 pre: preprocessfunc,
                 post: (_data) => {
@@ -1567,6 +1681,27 @@ const _leafloopyspell = {
             .subscribe({
               error: (_error) => {
                 console.error("leafloopyspell in await mode had a control stream error: ", _error);
+                stopAwaitLoop();
+              },
+            });
+
+          iteration_port_subs = merge(upstreamIterationPort$, selfIterationPort$)
+            .pipe(takeUntil(loopystopper$))
+            .subscribe({
+              next: ({ iterationInputCrate, ctrlSignal, resetTimeout = true } = {}) => {
+                if (is_loop_stopped || is_loop_terminated) return;
+                if (iterationInputCrate === undefined) return;
+
+                if (resetTimeout) {
+                  markTimeoutReset();
+                  restartForeverTimeout();
+                }
+
+                loopymetadata$.next(iterationInputCrate);
+                loopymetactrl$.next(ctrlSignal ?? getCurrentCtrlSignal());
+              },
+              error: (_error) => {
+                console.error("leafloopyspell in await mode had an iteration port error: ", _error);
                 stopAwaitLoop();
               },
             });
@@ -1648,13 +1783,13 @@ const _leafloopyspell = {
                 }
 
                 if (outputDecision.selfIterate && !is_loop_stopped && !is_loop_terminated) {
-                  markTimeoutReset();
-                  restartForeverTimeout();
-
                   Promise.resolve().then(() => {
                     if (is_loop_stopped || is_loop_terminated) return;
-                    loopymetadata$.next(cloneLeafCrate(outputCrate));
-                    loopymetactrl$.next(ctrlSignal);
+                    selfIterationPort$.next({
+                      iterationInputCrate: cloneLeafCrate(outputCrate),
+                      ctrlSignal,
+                      resetTimeout: true,
+                    });
                   });
                 }
 
@@ -1693,16 +1828,16 @@ const _leafloopyspell = {
             next: (_data_in) => {
               if (is_loop_stopped || is_loop_terminated) return;
 
-              markTimeoutReset();
-              restartForeverTimeout();
-
               const ctrlSignal = getCurrentCtrlSignal();
               const normalizedUpstreamInput = normalizeUpstreamIterationInput(
                 _data_in,
                 UNKNOWN_ORIGIN_TAG,
               );
-              loopymetadata$.next(normalizedUpstreamInput);
-              loopymetactrl$.next(ctrlSignal);
+              upstreamIterationPort$.next({
+                iterationInputCrate: normalizedUpstreamInput,
+                ctrlSignal,
+                resetTimeout: true,
+              });
             },
             error: (_error) => {
               console.error("leafloopyspell in await mode had a data input error: ", _error);
@@ -1792,4 +1927,5 @@ export {
   parseAwaitLoopTimeoutConfig,
   hasForeverTimedOut,
   resolveLoopyPostOutput,
+  resolveLoopyDefaultLambdaSourceNode,
 };
