@@ -2435,7 +2435,9 @@ describe("leafloopyspell forever runtime", () => {
       ],
     });
     expect(seenInputs[1]).toMatchObject({
-      feedback: [doBottle("feedback", doBottle("elementio", { action: "internal" }), { tag: "node-1" })],
+      feedback: [
+        doBottle("feedback", doBottle("elementio", { action: "internal" }), { tag: "node-1" }),
+      ],
     });
   });
 

@@ -904,8 +904,7 @@ const driveDataflowByCtrlflow = (
     data_inflow$objArr.length === 1 &&
     context?.leafnode?.leaf?.logic?.type === "leafloopyspell" &&
     context?.codebase !== "leafloopyspell.js";
-  const allowLeaflogicDataDrivenPairing =
-    context?.leafnode?.leaf?.logic?.type === "leafloopyspell";
+  const allowLeaflogicDataDrivenPairing = context?.leafnode?.leaf?.logic?.type === "leafloopyspell";
   const inflow_ctrl_data$ =
     data_inflow$objArr.length > 1
       ? zip(inflow_ctrl$obj._stream, inflow_data$)
