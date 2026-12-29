@@ -6,7 +6,7 @@ import { analyzeLEAFGraph, executeLEAFGraph, reconstructLEAFGraph } from "../src
 
 const domain = "breezyforest";
 const appid = "tests";
-const spellname = process.env.LEAFGON_TEST_SPELLNAME ?? "test-self-iteration";
+const spellname = process.env.LEAFGON_TEST_SPELLNAME ?? "test-loopy-iterate";
 const timeoutMs = Number.parseInt(process.env.LEAFGON_TEST_TIMEOUT_MS ?? "10000", 10);
 const graphSource = process.env.LEAFGON_GRAPH_SOURCE ?? "local";
 const endpoint = process.env.LEAFGON_ENDPOINT_QM ?? "https://www.leafgon.com/qmgraphql";

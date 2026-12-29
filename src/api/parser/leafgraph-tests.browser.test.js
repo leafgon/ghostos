@@ -153,13 +153,16 @@ describe("leafgraph lambda (breezyforest-tests)", () => {
       "https://raw.githubusercontent.com/leafgon/leafgraphs/refs/heads/main/tests/breezyforest-tests.json?token=abc123",
     );
     expect(expectedSpells.length).toBeGreaterThan(0);
-    const usingHairpinedFixture = rt_leafgraph["test-loopy-hairpined"] !== undefined;
-    const loopyStraightSpell =
-      rt_leafgraph["test-loopy-straight"] ?? rt_leafgraph["test-loopy-hairpined"];
+    const selectedSpellKey = rt_leafgraph["test-loopy-straight"]
+      ? "test-loopy-straight"
+      : rt_leafgraph["test-loopy-hairpined"]
+        ? "test-loopy-hairpined"
+        : undefined;
+    const loopyStraightSpell = selectedSpellKey ? rt_leafgraph[selectedSpellKey] : undefined;
     expect(loopyStraightSpell).toBeDefined();
     expect(loopyStraightSpell._default).toBeDefined();
     const output = await executeLEAFLogic(loopyStraightSpell._default, []);
-    if (usingHairpinedFixture) {
+    if (selectedSpellKey === "test-loopy-hairpined") {
       expect(output).toEqual(["hairpined", "hairpined"]);
     } else {
       expect(output).toBe("bypassed");
