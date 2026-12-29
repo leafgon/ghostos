@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Observable, ReplaySubject, Subject } from "rxjs";
+import { Observable, ReplaySubject, Subject, merge } from "rxjs";
 import { map, withLatestFrom } from "rxjs/operators";
 import { doBottle } from "../datautils/bottling.js";
 import { driveDataflowByCtrlflow } from "../../leaf.js";
@@ -2369,6 +2369,73 @@ describe("leafloopyspell forever runtime", () => {
       feedback: [
         doBottle("feedback", doBottle("elementio", { action: "second" }), { tag: "node-1" }),
       ],
+    });
+  });
+
+  it("self-iterates when _default emits from an internal event without fresh upstream data", async () => {
+    const seenInputs = [];
+    const internalOutput$ = new Subject();
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: (input$objArr, controlflow$obj) => ({
+        _stream: merge(
+          input$objArr[0]._stream.pipe(
+            map((value) => {
+              seenInputs.push(value);
+              return undefined;
+            }),
+          ),
+          internalOutput$,
+        ),
+        _control: {
+          _stream: controlflow$obj._stream,
+        },
+      }),
+      "forever:1s": {},
+      stream: {},
+    });
+
+    const dataflowlogic = await _leafloopyspell.dataflow(createLambdaCtrl())({
+      refnode: "node-1",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new Subject();
+    const ctrlIn$ = new Subject();
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: ctrlIn$,
+      _config: {},
+    });
+
+    const outputs = [];
+    output$obj._stream.subscribe((value) => {
+      outputs.push(value);
+    });
+
+    dataIn$.next(doBottle("seed", { event: "render" }));
+    ctrlIn$.next({ event: "seed" });
+
+    await vi.waitFor(() => {
+      expect(seenInputs).toHaveLength(1);
+    });
+
+    internalOutput$.next(doBottle("elementio", { action: "internal" }));
+
+    await vi.waitFor(() => {
+      expect(seenInputs).toHaveLength(2);
+    });
+
+    expect(outputs).toEqual([]);
+    expect(seenInputs[0]).toMatchObject({
+      inport: [
+        doBottle("inport", doBottle("seed", { event: "render" }, { tag: "unknown-origin" }), {
+          tag: "unknown-origin",
+        }),
+      ],
+    });
+    expect(seenInputs[1]).toMatchObject({
+      feedback: [doBottle("feedback", doBottle("elementio", { action: "internal" }), { tag: "node-1" })],
     });
   });
 

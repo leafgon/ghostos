@@ -904,6 +904,8 @@ const driveDataflowByCtrlflow = (
     data_inflow$objArr.length === 1 &&
     context?.leafnode?.leaf?.logic?.type === "leafloopyspell" &&
     context?.codebase !== "leafloopyspell.js";
+  const allowLeaflogicDataDrivenPairing =
+    context?.leafnode?.leaf?.logic?.type === "leafloopyspell";
   const inflow_ctrl_data$ =
     data_inflow$objArr.length > 1
       ? zip(inflow_ctrl$obj._stream, inflow_data$)
@@ -1041,14 +1043,25 @@ const driveDataflowByCtrlflow = (
         if (_event._eventType === "data") {
           _next_state._latestData = _event._data_out;
           _next_state._hasData = true;
+          _next_state._dataVersion += 1;
 
           if (_next_state._pendingCtrlQueue.length > 0) {
-            _next_state._pair = [_next_state._pendingCtrlQueue.shift(), _next_state._latestData];
+            const _pairedCtrl = _next_state._pendingCtrlQueue.shift();
+            _next_state._pair = [_pairedCtrl, _next_state._latestData];
+            _next_state._latestCtrl = _pairedCtrl;
+            _next_state._lastPairedDataVersion = _next_state._dataVersion;
             if (_next_state._pendingCtrlQueue.length === 0) {
               if (!_next_state._bootstrapped) {
                 _next_state._bootstrapped = true;
               }
             }
+          } else if (
+            allowLeaflogicDataDrivenPairing &&
+            _next_state._bootstrapped &&
+            _next_state._latestCtrl !== undefined
+          ) {
+            _next_state._pair = [_next_state._latestCtrl, _next_state._latestData];
+            _next_state._lastPairedDataVersion = _next_state._dataVersion;
           }
 
           if (_next_state._pair !== undefined && _next_state._pendingCtrlQueue.length === 0) {
@@ -1057,6 +1070,8 @@ const driveDataflowByCtrlflow = (
 
           return _next_state;
         }
+
+        _next_state._latestCtrl = _event._ctrl_out;
 
         if (_next_state._hasData) {
           if (_next_state._pendingCtrlQueue.length > 0) {
@@ -1069,8 +1084,15 @@ const driveDataflowByCtrlflow = (
             _next_state._pendingCtrlQueue.push(_event._ctrl_out);
           } else if (_next_state._pendingCtrlQueue.length > 0) {
             _next_state._pair = [_next_state._pendingCtrlQueue.shift(), _next_state._latestData];
+            _next_state._lastPairedDataVersion = _next_state._dataVersion;
           } else {
-            _next_state._pair = [_event._ctrl_out, _next_state._latestData];
+            const shouldSuppressControlReplay =
+              allowLeaflogicDataDrivenPairing &&
+              _next_state._lastPairedDataVersion === _next_state._dataVersion;
+            if (!shouldSuppressControlReplay) {
+              _next_state._pair = [_event._ctrl_out, _next_state._latestData];
+              _next_state._lastPairedDataVersion = _next_state._dataVersion;
+            }
           }
 
           if (_next_state._pair !== undefined) {
@@ -1087,9 +1109,12 @@ const driveDataflowByCtrlflow = (
       {
         _hasData: false,
         _latestData: undefined,
+        _latestCtrl: undefined,
         _pendingCtrlQueue: [],
         _bootstrapped: false,
         _ignoreNextControl: false,
+        _dataVersion: 0,
+        _lastPairedDataVersion: 0,
         _pair: undefined,
       },
     ),
