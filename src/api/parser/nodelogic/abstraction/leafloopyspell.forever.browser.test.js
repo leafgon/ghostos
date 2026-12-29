@@ -6,9 +6,10 @@ import { driveDataflowByCtrlflow } from "../../leaf.js";
 
 vi.mock("../../eta.js", () => ({
   etaReduceLambdaGraphs: vi.fn(),
+  etaReduceDataflowComponent: vi.fn(),
 }));
 
-import { etaReduceLambdaGraphs } from "../../eta.js";
+import { etaReduceDataflowComponent, etaReduceLambdaGraphs } from "../../eta.js";
 import { _leafloopyspell } from "./leafloopyspell.js";
 
 const createLambdaCtrl = (nodeTypeByRefnode = {}) => ({
@@ -796,6 +797,148 @@ describe("leafloopyspell forever runtime", () => {
           },
           { tag: "node-1" },
         ),
+      ],
+    });
+  });
+
+  it("self-iteration invokes _default executor from upstream inflow root", async () => {
+    const capturedIterationInputs = [];
+
+    etaReduceLambdaGraphs.mockResolvedValue({
+      _default: makeIdentityLeafLogic(),
+      "iterate:2": {},
+    });
+
+    etaReduceDataflowComponent.mockResolvedValue((input$objArr, controlflow$obj) => ({
+      _stream: input$objArr[0]._stream.pipe(
+        map((value) => {
+          capturedIterationInputs.push(value);
+          const hasFeedback = Array.isArray(value?.feedback) && value.feedback.length > 0;
+          return hasFeedback ? "done" : "continue";
+        }),
+      ),
+      _control: {
+        _stream: controlflow$obj._stream,
+      },
+    }));
+
+    const logicTypeByNode = {
+      "node-loopy": "leafloopyspell",
+      "spell-source": "leafspell",
+      "inflow-source": "leafinflowport",
+    };
+
+    const dataflowlogic = await _leafloopyspell.dataflow({
+      gos: {
+        etaTree: {
+          graphcomponents: {
+            components: {
+              lut: {
+                "spell-source": {
+                  category: "lambda",
+                  scope: "dataflow",
+                  idx: 0,
+                },
+              },
+              nodegroups: {
+                lambda: [["inflow-source", "spell-source"]],
+              },
+            },
+          },
+          leafgraph: {
+            graph: {
+              dataflow: {
+                inNeighbors: (nodeuuid) => {
+                  if (nodeuuid === "spell-source") return ["inflow-source"];
+                  return [];
+                },
+                getNodeAttributes: (nodeuuid = "") => ({
+                  leafnode: {
+                    data: {
+                      leaf: {
+                        logic: {
+                          type: logicTypeByNode[nodeuuid] ?? "leafloopyspell",
+                        },
+                      },
+                    },
+                  },
+                }),
+              },
+            },
+          },
+        },
+      },
+    })({
+      refnode: "node-loopy",
+      refnodedata: { leaf: { logic: { type: "leafloopyspell", args: {} } } },
+      nodelambda: ["spell-source"],
+      contextuallambda: [],
+    });
+
+    const dataIn$ = new ReplaySubject(1);
+    const output$obj = dataflowlogic([{ _stream: dataIn$ }], {
+      _stream: new Subject(),
+      _config: {},
+    });
+    const outputs = [];
+    output$obj._stream.subscribe((value) => {
+      outputs.push(value);
+    });
+
+    dataIn$.next(doBottle("signal", { sequence: 1 }, { tag: "signal-source" }));
+
+    await vi.waitFor(() => expect(outputs).toHaveLength(1));
+
+    expect(etaReduceDataflowComponent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        refnode: "inflow-source",
+        component_members: ["inflow-source", "spell-source"],
+      }),
+    );
+
+    expect(capturedIterationInputs).toHaveLength(2);
+    expect(capturedIterationInputs[0]).toMatchObject({
+      inport: [
+        {
+          _bname: "inport",
+          _content: {
+            _bname: "signal",
+            _content: { sequence: 1 },
+            _label: { tag: "signal-source" },
+          },
+        },
+      ],
+    });
+    expect(capturedIterationInputs[0].feedback).toBeUndefined();
+    expect(capturedIterationInputs[1]).toMatchObject({
+      feedback: [
+        {
+          _bname: "feedback",
+          _content: "continue",
+          _label: { tag: "node-loopy" },
+        },
+      ],
+    });
+
+    expect(outputs[0]).toMatchObject({
+      outport: [
+        {
+          _bname: "outport",
+          _content: "done",
+          _label: { tag: "node-loopy" },
+        },
+      ],
+      termination: [
+        {
+          _bname: "termination",
+          _content: {
+            mode: "iterate",
+            reason: "iterate-count-reached",
+            iteration: 2,
+            iterateCount: 2,
+          },
+          _label: { tag: "node-loopy" },
+        },
       ],
     });
   });

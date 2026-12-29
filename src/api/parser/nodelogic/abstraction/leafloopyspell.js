@@ -496,8 +496,9 @@ const resolveLoopyDataflowInvocationRefnode = ({ sourceNodeCandidate, etaTree } 
 
   const upstreamStartNodes = [...upstreamTraversalSet].filter(
     (nodeuuid) =>
-      getInComponentInNeighbors(nodeuuid).filter((upstreamNodeuuid) => upstreamTraversalSet.has(upstreamNodeuuid))
-        .length === 0,
+      getInComponentInNeighbors(nodeuuid).filter((upstreamNodeuuid) =>
+        upstreamTraversalSet.has(upstreamNodeuuid),
+      ).length === 0,
   );
   if (upstreamStartNodes.length === 0) return sourceNodeuuid;
 
