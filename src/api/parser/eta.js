@@ -1846,7 +1846,13 @@ const _etaReduceDataflowComponent_memcache_resolver = ({
   component_members,
   contextuallambda,
   etaTree,
-} = {}) => JSON.stringify([...component_members, ...contextuallambda, etaTree.sessionid]);
+} = {}) =>
+  JSON.stringify([
+    refnode,
+    ...(Array.isArray(component_members) ? component_members : []),
+    ...(Array.isArray(contextuallambda) ? contextuallambda : []),
+    etaTree?.sessionid,
+  ]);
 const etaReduceDataflowComponent = memoize(
   async ({ refnode, component_members, contextuallambda, etaTree } = {}) => {
     const startnodes = [];

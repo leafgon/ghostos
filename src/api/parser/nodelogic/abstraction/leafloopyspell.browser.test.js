@@ -4,6 +4,7 @@ import {
   hasForeverTimedOut,
   parseAwaitLoopTimeoutConfig,
   parseForeverLoopConfig,
+  resolveLoopyDataflowInvocationRefnode,
   resolveLoopyDefaultLambdaSourceNode,
   resolveLoopyPostOutput,
 } from "./leafloopyspell.js";
@@ -229,5 +230,95 @@ describe("leafloopyspell helper logic", () => {
       componentMeta: { category: "lambda", scope: "dataflow", idx: 1 },
       nodeType: "leaflisp",
     });
+  });
+
+  it("resolves loopy component invocation to upstream inflow for self-iteration", () => {
+    const logicTypeByNode = {
+      inflowNode: "leafinflowport",
+      lispNode: "leaflisp",
+      spellNode: "leafspell",
+    };
+    const inNeighborsByNode = {
+      inflowNode: [],
+      lispNode: ["inflowNode"],
+      spellNode: ["lispNode"],
+    };
+    const etaTree = {
+      graphcomponents: {
+        components: {
+          nodegroups: {
+            lambda: [["lispNode", "spellNode", "inflowNode"]],
+          },
+        },
+      },
+      leafgraph: {
+        graph: {
+          dataflow: {
+            inNeighbors: (nodeuuid) => inNeighborsByNode[nodeuuid] ?? [],
+            getNodeAttributes: (nodeuuid) => ({
+              leafnode: {
+                data: {
+                  leaf: {
+                    logic: {
+                      type: logicTypeByNode[nodeuuid],
+                    },
+                  },
+                },
+              },
+            }),
+          },
+        },
+      },
+    };
+
+    expect(
+      resolveLoopyDataflowInvocationRefnode({
+        sourceNodeCandidate: {
+          nodeuuid: "spellNode",
+          componentMeta: { category: "lambda", scope: "dataflow", idx: 0 },
+        },
+        etaTree,
+      }),
+    ).toBe("inflowNode");
+  });
+
+  it("keeps source node when loopy component has no upstream chain", () => {
+    const etaTree = {
+      graphcomponents: {
+        components: {
+          nodegroups: {
+            lambda: [["spellNode"]],
+          },
+        },
+      },
+      leafgraph: {
+        graph: {
+          dataflow: {
+            inNeighbors: () => [],
+            getNodeAttributes: () => ({
+              leafnode: {
+                data: {
+                  leaf: {
+                    logic: {
+                      type: "leafspell",
+                    },
+                  },
+                },
+              },
+            }),
+          },
+        },
+      },
+    };
+
+    expect(
+      resolveLoopyDataflowInvocationRefnode({
+        sourceNodeCandidate: {
+          nodeuuid: "spellNode",
+          componentMeta: { category: "lambda", scope: "dataflow", idx: 0 },
+        },
+        etaTree,
+      }),
+    ).toBe("spellNode");
   });
 });
