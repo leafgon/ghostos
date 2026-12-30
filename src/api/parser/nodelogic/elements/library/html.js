@@ -19,6 +19,67 @@ import { doBottle, doUnbottle } from "../../datautils/bottling.js";
 
 const cachekeys = {
   TEMPLATE: "_html_template",
+  RUNTIME_ELEMENT_REF: "_html_runtime_element_ref",
+};
+
+const HtmlRuntimeElementRefPolicy = Object.freeze({
+  STABLE: "stable",
+  RANDOM_PER_RENDER: "random-per-render",
+});
+
+const makeRuntimeElementRef = () => {
+  return typeof globalThis?.crypto?.randomUUID === "function"
+    ? globalThis.crypto.randomUUID()
+    : `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}`;
+};
+
+const normalizeRuntimeElementRefPolicy = (policy) => {
+  if (typeof policy !== "string") {
+    return undefined;
+  }
+  const normalized = policy.trim().toLowerCase().replace(/^:/, "");
+  if (["stable", "cache-stable", "stable-cache"].includes(normalized)) {
+    return HtmlRuntimeElementRefPolicy.STABLE;
+  }
+  if (["change", "random", "random-per-render", "per-render-random"].includes(normalized)) {
+    return HtmlRuntimeElementRefPolicy.RANDOM_PER_RENDER;
+  }
+  return undefined;
+};
+
+const resolveRuntimeElementRefPolicyFromPayload = (payload) => {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return undefined;
+  }
+
+  const htmlOptions = [
+    payload._html,
+    payload[":_html"],
+    payload.html,
+    payload[":html"],
+    payload.htmlOptions,
+    payload._htmlOptions,
+  ].find((candidate) => candidate && typeof candidate === "object" && !Array.isArray(candidate));
+
+  const candidatePolicies = [
+    payload.refpolicy,
+    payload[":refpolicy"],
+    payload.runtimeElementRefPolicy,
+    payload.runtimeElementIdPolicy,
+    htmlOptions?.refpolicy,
+    htmlOptions?.[":refpolicy"],
+    htmlOptions?.runtimeElementRefPolicy,
+    htmlOptions?.runtimeElementIdPolicy,
+  ];
+
+  for (const candidatePolicy of candidatePolicies) {
+    const normalizedPolicy = normalizeRuntimeElementRefPolicy(candidatePolicy);
+    if (normalizedPolicy) {
+      return normalizedPolicy;
+    }
+  }
+
+  return undefined;
 };
 /*
  * spark_dev_note: 25/Apr/2023
@@ -47,10 +108,43 @@ const initElementInterface = (_stream_cache) => {
   const template_parse_sync$ = new Subject();
   const pendingElementioInputs = [];
   let isElementioRuntimeReady = false;
-  const runtimeElementRef =
-    typeof globalThis?.crypto?.randomUUID === "function"
-      ? globalThis.crypto.randomUUID()
-      : `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}`;
+
+  const getStableRuntimeElementRef = () => {
+    const cachedRuntimeElementRef = _stream_cache?.[cachekeys.RUNTIME_ELEMENT_REF];
+    if (typeof cachedRuntimeElementRef === "string" && cachedRuntimeElementRef.length > 0) {
+      return cachedRuntimeElementRef;
+    }
+
+    const runtimeElementRef = makeRuntimeElementRef();
+    if (_stream_cache) {
+      _stream_cache[cachekeys.RUNTIME_ELEMENT_REF] = runtimeElementRef;
+    }
+    return runtimeElementRef;
+  };
+
+  const resolveRuntimeElementRefPolicy = (dataIn) => {
+    const inputList = [dataIn].flat();
+    for (let idx = inputList.length - 1; idx >= 0; idx -= 1) {
+      const inputData = inputList[idx];
+      const inputPayload = isBottle(inputData) ? inputData?._content : inputData;
+      const runtimeElementRefPolicy = resolveRuntimeElementRefPolicyFromPayload(inputPayload);
+      if (runtimeElementRefPolicy) {
+        return runtimeElementRefPolicy;
+      }
+    }
+
+    return HtmlRuntimeElementRefPolicy.STABLE;
+  };
+
+  const resolveRuntimeElementRef = (dataIn) => {
+    const runtimeElementRefPolicy = resolveRuntimeElementRefPolicy(dataIn);
+    if (runtimeElementRefPolicy === HtmlRuntimeElementRefPolicy.RANDOM_PER_RENDER) {
+      return makeRuntimeElementRef();
+    }
+    return getStableRuntimeElementRef();
+  };
+
+  const stableRuntimeElementRef = getStableRuntimeElementRef();
 
   const queueOrEmitElementio = (payload) => {
     if (payload === undefined) return;
@@ -312,6 +406,7 @@ const initElementInterface = (_stream_cache) => {
           return _combined_in[0]; // relay ctrl signal
         } else if (_template_fn !== undefined) {
           const processed_html = _do_datalogic(_data_in, _template_fn);
+          const runtimeElementRef = resolveRuntimeElementRef(_data_in);
 
           const node_output = formatElementFlowdata(
             {
@@ -365,7 +460,7 @@ const initElementInterface = (_stream_cache) => {
 
   return {
     elementio$: elementioIngress$,
-    elementioRefnodes: [_stream_cache[ElemCacheKeyLUT.REFNODE], runtimeElementRef],
+    elementioRefnodes: [_stream_cache[ElemCacheKeyLUT.REFNODE], stableRuntimeElementRef],
     leaflogic: _leaflogic,
     datalogic: {
       pre: _datalogic_pre,

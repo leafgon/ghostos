@@ -17,8 +17,8 @@ const makeTemplateLambda = () => {
   };
 };
 
-const initHtmlFlow = () => {
-  const streamCache = {
+const makeStreamCache = () => {
+  return {
     [ElemCacheKeyLUT.LAMBDA_OBJ]: {
       _default: makeTemplateLambda(),
     },
@@ -31,6 +31,10 @@ const initHtmlFlow = () => {
       contextuallambda: [],
     },
   };
+};
+
+const initHtmlFlow = () => {
+  const streamCache = makeStreamCache();
 
   const htmlProps = initStdElementProps(streamCache, "html");
   const datainput$ = new ReplaySubject(1);
@@ -62,6 +66,138 @@ const withTimeout = (promise, timeoutMs, message) =>
   ]);
 
 describe("html leafelement", () => {
+  it("reuses the same html runtime nodeuuid across repeated init calls with shared cache", async () => {
+    const streamCache = makeStreamCache();
+
+    const renderOnce = async (topic) => {
+      const htmlProps = initStdElementProps(streamCache, "html");
+      const datainput$ = new ReplaySubject(1);
+      const ctrlinput$ = new ReplaySubject(1);
+      const output$obj = driveDataflowByCtrlflow(
+        { _stream: ctrlinput$, _config: {} },
+        [{ _stream: datainput$ }],
+        undefined,
+        {
+          codebase: "html.browser.test.js",
+          refnode: TEST_REFNODE,
+        },
+        {
+          leaflogic: htmlProps.leaflogic,
+          datalogic: htmlProps.datalogic,
+        },
+      );
+
+      const ctrlSub = output$obj._control._stream.subscribe(() => {});
+      try {
+        const firstOutputPromise = withTimeout(
+          firstValueFrom(output$obj._stream.pipe(take(1))),
+          1000,
+          "expected html output within 1s",
+        );
+
+        datainput$.next(doBottle("menu", { topic }));
+        ctrlinput$.next({ _bname: "accio", _content: "ctrl_accio" });
+
+        return await firstOutputPromise;
+      } finally {
+        ctrlSub.unsubscribe();
+      }
+    };
+
+    const firstOutput = await renderOnce("hero");
+    const secondOutput = await renderOnce("cards");
+
+    expect(firstOutput?._bname).toBe("screenio");
+    expect(secondOutput?._bname).toBe("screenio");
+    expect(firstOutput?._content?.element?.nodeuuid).toBeDefined();
+    expect(secondOutput?._content?.element?.nodeuuid).toBe(
+      firstOutput?._content?.element?.nodeuuid,
+    );
+  });
+
+  it("supports inport option `:_html {:refpolicy \"change\"}` for per-render runtime nodeuuid", async () => {
+    const { output$obj, datainput$, ctrlinput$ } = initHtmlFlow();
+    const ctrlSub = output$obj._control._stream.subscribe(() => {});
+
+    try {
+      const outputsPromise = withTimeout(
+        firstValueFrom(output$obj._stream.pipe(take(2), toArray())),
+        1000,
+        "expected two html outputs within 1s",
+      );
+
+      datainput$.next(
+        doBottle("menu", {
+          topic: "hero",
+          ":_html": { ":refpolicy": "change" },
+        }),
+      );
+      ctrlinput$.next({ _bname: "accio", _content: "ctrl_accio" });
+      await wait(80);
+
+      datainput$.next(
+        doBottle("menu", {
+          topic: "cards",
+          ":_html": { ":refpolicy": "change" },
+        }),
+      );
+      ctrlinput$.next({ _bname: "accio", _content: "ctrl_accio" });
+
+      const outputs = await outputsPromise;
+      const firstNodeuuid = outputs[0]?._content?.element?.nodeuuid;
+      const secondNodeuuid = outputs[1]?._content?.element?.nodeuuid;
+
+      expect(outputs[0]?._bname).toBe("screenio");
+      expect(outputs[1]?._bname).toBe("screenio");
+      expect(firstNodeuuid).toBeDefined();
+      expect(secondNodeuuid).toBeDefined();
+      expect(secondNodeuuid).not.toBe(firstNodeuuid);
+    } finally {
+      ctrlSub.unsubscribe();
+    }
+  });
+
+  it("supports inport option `:_html {:refpolicy \"stable\"}` for stable runtime nodeuuid", async () => {
+    const { output$obj, datainput$, ctrlinput$ } = initHtmlFlow();
+    const ctrlSub = output$obj._control._stream.subscribe(() => {});
+
+    try {
+      const outputsPromise = withTimeout(
+        firstValueFrom(output$obj._stream.pipe(take(2), toArray())),
+        1000,
+        "expected two html outputs within 1s",
+      );
+
+      datainput$.next(
+        doBottle("menu", {
+          topic: "hero",
+          ":_html": { ":refpolicy": "stable" },
+        }),
+      );
+      ctrlinput$.next({ _bname: "accio", _content: "ctrl_accio" });
+      await wait(80);
+
+      datainput$.next(
+        doBottle("menu", {
+          topic: "cards",
+          ":_html": { ":refpolicy": "stable" },
+        }),
+      );
+      ctrlinput$.next({ _bname: "accio", _content: "ctrl_accio" });
+
+      const outputs = await outputsPromise;
+      const firstNodeuuid = outputs[0]?._content?.element?.nodeuuid;
+      const secondNodeuuid = outputs[1]?._content?.element?.nodeuuid;
+
+      expect(outputs[0]?._bname).toBe("screenio");
+      expect(outputs[1]?._bname).toBe("screenio");
+      expect(firstNodeuuid).toBeDefined();
+      expect(secondNodeuuid).toBe(firstNodeuuid);
+    } finally {
+      ctrlSub.unsubscribe();
+    }
+  });
+
   it("emits on the first cold-start input while template parsing is still synchronizing", async () => {
     const { output$obj, datainput$, ctrlinput$ } = initHtmlFlow();
     const ctrlSub = output$obj._control._stream.subscribe(() => {});
