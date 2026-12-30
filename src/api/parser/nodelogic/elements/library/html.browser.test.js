@@ -115,7 +115,7 @@ describe("html leafelement", () => {
     );
   });
 
-  it("supports inport option `:_html {:refpolicy \"change\"}` for per-render runtime nodeuuid", async () => {
+  it('supports inport option `:_html {:refpolicy "change"}` for per-render runtime nodeuuid', async () => {
     const { output$obj, datainput$, ctrlinput$ } = initHtmlFlow();
     const ctrlSub = output$obj._control._stream.subscribe(() => {});
 
@@ -157,7 +157,7 @@ describe("html leafelement", () => {
     }
   });
 
-  it("supports inport option `:_html {:refpolicy \"stable\"}` for stable runtime nodeuuid", async () => {
+  it('supports inport option `:_html {:refpolicy "stable"}` for stable runtime nodeuuid', async () => {
     const { output$obj, datainput$, ctrlinput$ } = initHtmlFlow();
     const ctrlSub = output$obj._control._stream.subscribe(() => {});
 

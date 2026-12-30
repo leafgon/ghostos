@@ -614,25 +614,35 @@ describe("LEAF graph runtime wrappers", () => {
     const runtimeB = runRuntime();
 
     runtimeA.ctrlIn$.next({ _bname: "accio", _content: "ctrl_accio" });
-    runtimeA.dataIn$.next({ action: "render-a", topic: "hero" });
+    runtimeA.dataIn$.next({
+      action: "render-a",
+      topic: "hero",
+      ":_html": { ":refpolicy": "change" },
+    });
     await wait(120);
 
     runtimeB.ctrlIn$.next({ _bname: "accio", _content: "ctrl_accio" });
-    runtimeB.dataIn$.next({ action: "render-b", topic: "cards" });
+    runtimeB.dataIn$.next({
+      action: "render-b",
+      topic: "cards",
+      ":_html": { ":refpolicy": "change" },
+    });
     await wait(120);
 
     const runtimeANodeuuid = runtimeA.rawOutputs[0]?._content?.element?.nodeuuid;
     const runtimeBNodeuuid = runtimeB.rawOutputs[0]?._content?.element?.nodeuuid;
+    const runtimeACallback = runtimeA.rawOutputs[0]?._content?.element?.componentdata?.callback;
+    const runtimeBCallback = runtimeB.rawOutputs[0]?._content?.element?.componentdata?.callback;
 
     expect(typeof runtimeANodeuuid).toBe("string");
     expect(typeof runtimeBNodeuuid).toBe("string");
     expect(runtimeANodeuuid).not.toBe(runtimeBNodeuuid);
-    expect(leafio.elementioLUT[runtimeANodeuuid]).toBeDefined();
-    expect(leafio.elementioLUT[runtimeBNodeuuid]).toBeDefined();
+    expect(typeof runtimeACallback).toBe("function");
+    expect(typeof runtimeBCallback).toBe("function");
 
-    leafio.elementioLUT[runtimeANodeuuid].next(doBottle("elementio", { action: "a-only" }));
+    runtimeACallback({ action: "a-only" });
     await wait(80);
-    leafio.elementioLUT[runtimeBNodeuuid].next(doBottle("elementio", { action: "b-only" }));
+    runtimeBCallback({ action: "b-only" });
     await wait(80);
 
     const runtimeAActions = runtimeA.pairedOutputs
