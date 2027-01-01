@@ -14,5 +14,7 @@ export function props(_stream_cache: any): {
 };
 export namespace cachekeys {
     let TEMPLATE: string;
+    let RUNTIME_ELEMENT_REF: string;
+    let RUNTIME_INTERACTION_TOKENS: string;
 }
 import { Subject } from "rxjs";

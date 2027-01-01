@@ -135,3 +135,18 @@ scope is `dataflow`.
 Use `component`, `componentScope`, or `componentIndex` when a graph contains
 multiple reducible components and the default selection is not the target
 component.
+
+## `_default` lambda resolution model
+
+Eta-reduced `_default` lambda execution is component-scoped:
+
+- A lambda edge to any node in a connected dataflow lambda component associates
+  the caller with that component's graph, not with that single node.
+- The link target node is an anchor into component membership, not a privileged
+  execution node.
+- Runtime invocation `refnode` selection should be treated as a deterministic
+  component-entry choice (for example canonical start-member resolution), not a
+  semantic contract that the linked node must execute first.
+
+This same model is used by loopyspell, spelldef, and other `_default`
+dataflow-lambda execution paths in etaTree-based runtime reduction.
