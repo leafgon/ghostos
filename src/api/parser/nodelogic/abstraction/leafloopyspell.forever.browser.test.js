@@ -801,7 +801,7 @@ describe("leafloopyspell forever runtime", () => {
     });
   });
 
-  it("self-iteration invokes _default executor from lambda source anchor", async () => {
+  it("self-iteration invokes _default executor from canonical component member", async () => {
     const capturedIterationInputs = [];
 
     etaReduceLambdaGraphs.mockResolvedValue({
@@ -891,7 +891,7 @@ describe("leafloopyspell forever runtime", () => {
 
     expect(etaReduceDataflowComponent).toHaveBeenCalledWith(
       expect.objectContaining({
-        refnode: "spell-source",
+        refnode: "inflow-source",
         component_members: ["inflow-source", "spell-source"],
       }),
     );

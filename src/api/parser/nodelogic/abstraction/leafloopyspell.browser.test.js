@@ -5,7 +5,7 @@ import {
   parseAwaitLoopTimeoutConfig,
   parseForeverLoopConfig,
   resolveLoopyDataflowInvocationRefnode,
-  resolveLoopyDefaultLambdaSourceNode,
+  resolveLoopyDefaultLambdaComponent,
   resolveLoopyPostOutput,
 } from "./leafloopyspell.js";
 
@@ -138,7 +138,7 @@ describe("leafloopyspell helper logic", () => {
     });
   });
 
-  it("prefers dataflow-scoped leafspell lambda source for loopy default execution", () => {
+  it("resolves loopy default lambda component by etaTree component membership", () => {
     const logicTypeByNode = {
       labelNode: "leaflabel",
       spellNode: "leafspell",
@@ -152,6 +152,9 @@ describe("leafloopyspell helper logic", () => {
             spellNode: { category: "lambda", scope: "dataflow", idx: 1 },
             lispNode: { category: "lambda", scope: "dataflow", idx: 2 },
           },
+          nodegroups: {
+            lambda: [["labelNode"], ["spellNode", "lispNode"], ["lispNode"]],
+          },
         },
       },
       leafgraph: {
@@ -174,18 +177,18 @@ describe("leafloopyspell helper logic", () => {
     };
 
     expect(
-      resolveLoopyDefaultLambdaSourceNode({
+      resolveLoopyDefaultLambdaComponent({
         nodelambda: ["labelNode", "lispNode", "spellNode"],
         etaTree,
       }),
     ).toEqual({
-      nodeuuid: "spellNode",
+      componentKey: "lambda:1",
       componentMeta: { category: "lambda", scope: "dataflow", idx: 1 },
-      nodeType: "leafspell",
+      componentMembers: ["spellNode", "lispNode"],
     });
   });
 
-  it("falls back to first non-label lambda source when no leafspell candidate exists", () => {
+  it("falls back to first dataflow lambda component when no leafspell exists", () => {
     const logicTypeByNode = {
       labelNode: "leaflabel",
       lispNode: "leaflisp",
@@ -199,6 +202,9 @@ describe("leafloopyspell helper logic", () => {
             lispNode: { category: "lambda", scope: "dataflow", idx: 1 },
             graphNode: { category: "lambda", scope: "lambda", idx: 2 },
           },
+          nodegroups: {
+            lambda: [["labelNode"], ["lispNode", "graphNode"], ["graphNode"]],
+          },
         },
       },
       leafgraph: {
@@ -221,18 +227,18 @@ describe("leafloopyspell helper logic", () => {
     };
 
     expect(
-      resolveLoopyDefaultLambdaSourceNode({
+      resolveLoopyDefaultLambdaComponent({
         nodelambda: ["labelNode", "graphNode", "lispNode"],
         etaTree,
       }),
     ).toEqual({
-      nodeuuid: "lispNode",
+      componentKey: "lambda:1",
       componentMeta: { category: "lambda", scope: "dataflow", idx: 1 },
-      nodeType: "leaflisp",
+      componentMembers: ["lispNode", "graphNode"],
     });
   });
 
-  it("keeps loopy component invocation anchored at source node for self-iteration", () => {
+  it("uses canonical start member of resolved component for invocation", () => {
     const logicTypeByNode = {
       inflowNode: "leafinflowport",
       lispNode: "leaflisp",
@@ -273,16 +279,16 @@ describe("leafloopyspell helper logic", () => {
 
     expect(
       resolveLoopyDataflowInvocationRefnode({
-        sourceNodeCandidate: {
-          nodeuuid: "spellNode",
+        loopyLambdaComponent: {
           componentMeta: { category: "lambda", scope: "dataflow", idx: 0 },
+          componentMembers: ["spellNode", "lispNode", "inflowNode"],
         },
         etaTree,
       }),
-    ).toBe("spellNode");
+    ).toBe("inflowNode");
   });
 
-  it("keeps source node when loopy component has no upstream chain", () => {
+  it("selects deterministic invocation member when component has no upstream chain", () => {
     const etaTree = {
       graphcomponents: {
         components: {
@@ -313,12 +319,62 @@ describe("leafloopyspell helper logic", () => {
 
     expect(
       resolveLoopyDataflowInvocationRefnode({
-        sourceNodeCandidate: {
-          nodeuuid: "spellNode",
+        loopyLambdaComponent: {
           componentMeta: { category: "lambda", scope: "dataflow", idx: 0 },
+          componentMembers: ["spellNode", "aNode"],
         },
         etaTree,
       }),
-    ).toBe("spellNode");
+    ).toBe("aNode");
+  });
+
+  it("resolves same lambda component regardless of which member is lambda-linked", () => {
+    const etaTree = {
+      graphcomponents: {
+        components: {
+          lut: {
+            nodeA: { category: "lambda", scope: "dataflow", idx: 4 },
+            nodeB: { category: "lambda", scope: "dataflow", idx: 4 },
+            nodeC: { category: "lambda", scope: "dataflow", idx: 4 },
+          },
+          nodegroups: {
+            lambda: [[], [], [], [], ["nodeA", "nodeB", "nodeC"]],
+          },
+        },
+      },
+      leafgraph: {
+        graph: {
+          dataflow: {
+            getNodeAttributes: () => ({
+              leafnode: {
+                data: {
+                  leaf: {
+                    logic: {
+                      type: "leaflisp",
+                    },
+                  },
+                },
+              },
+            }),
+          },
+        },
+      },
+    };
+
+    const componentFromNodeA = resolveLoopyDefaultLambdaComponent({
+      nodelambda: ["nodeA"],
+      etaTree,
+    });
+    const componentFromNodeB = resolveLoopyDefaultLambdaComponent({
+      nodelambda: ["nodeB"],
+      etaTree,
+    });
+    const componentFromNodeC = resolveLoopyDefaultLambdaComponent({
+      nodelambda: ["nodeC"],
+      etaTree,
+    });
+
+    expect(componentFromNodeA).toEqual(componentFromNodeB);
+    expect(componentFromNodeB).toEqual(componentFromNodeC);
   });
 });
