@@ -344,6 +344,105 @@ describe("html leafelement", () => {
     }
   });
 
+  it("normalizes descriptor payload when envelope uses bname", async () => {
+    const { output$obj, datainput$, ctrlinput$ } = initHtmlFlow();
+    const ctrlSub = output$obj._control._stream.subscribe(() => {});
+
+    try {
+      const outputs = [];
+      output$obj._stream.subscribe((value) => {
+        outputs.push(value);
+      });
+
+      datainput$.next(doBottle("menu", { topic: "hero" }));
+      ctrlinput$.next({ _bname: "accio", _content: "ctrl_accio" });
+      await wait(120);
+
+      const callback = outputs[0]?._content?.element?.componentdata?.callback;
+      expect(typeof callback).toBe("function");
+
+      callback({
+        envelope: {
+          bname: "elementio",
+        },
+        payload: {
+          action: "kick",
+          topic: "hero",
+        },
+      });
+      await wait(80);
+
+      expect(outputs).toHaveLength(2);
+      expect(outputs[1]).toMatchObject({
+        _bname: "elementio",
+        _content: {
+          action: "kick",
+          topic: "hero",
+        },
+      });
+    } finally {
+      ctrlSub.unsubscribe();
+    }
+  });
+
+  it("keeps descriptor route metadata stable when iframe label spoofing is attempted", async () => {
+    const { output$obj, datainput$, ctrlinput$ } = initHtmlFlow();
+    const ctrlSub = output$obj._control._stream.subscribe(() => {});
+
+    try {
+      const outputs = [];
+      output$obj._stream.subscribe((value) => {
+        outputs.push(value);
+      });
+
+      datainput$.next(doBottle("menu", { topic: "hero" }));
+      ctrlinput$.next({ _bname: "accio", _content: "ctrl_accio" });
+      await wait(120);
+
+      const callback = outputs[0]?._content?.element?.componentdata?.callback;
+      const descriptorLabel =
+        outputs[0]?._content?.element?.componentdata?.interactionSpec?.envelope?.label;
+      expect(typeof callback).toBe("function");
+      expect(descriptorLabel).toBeDefined();
+
+      callback({
+        kind: "leaf-elementio",
+        payload: {
+          action: "kick",
+          topic: "hero",
+        },
+        _label: {
+          source: "spoof-source",
+          refnode: "spoof-refnode",
+          routeKey: "spoof-route",
+          nodeuuid: "spoof-nodeuuid",
+          tag: "spoof-tag",
+          passthrough: "ok",
+        },
+      });
+      await wait(80);
+
+      expect(outputs).toHaveLength(2);
+      expect(outputs[1]).toMatchObject({
+        _bname: "elementio",
+        _content: {
+          action: "kick",
+          topic: "hero",
+        },
+        _label: {
+          source: descriptorLabel.source,
+          refnode: descriptorLabel.refnode,
+          routeKey: descriptorLabel.routeKey,
+          nodeuuid: descriptorLabel.nodeuuid,
+          tag: descriptorLabel.tag,
+          passthrough: "ok",
+        },
+      });
+    } finally {
+      ctrlSub.unsubscribe();
+    }
+  });
+
   it("buffers first elementio ingress emitted before template readiness and replays in order", async () => {
     const { output$obj, datainput$, ctrlinput$, htmlProps } = initHtmlFlow();
     const ctrlSub = output$obj._control._stream.subscribe(() => {});

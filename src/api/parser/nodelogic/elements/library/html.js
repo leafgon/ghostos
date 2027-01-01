@@ -220,7 +220,8 @@ const initElementInterface = (_stream_cache) => {
       return iframeMsg.payload;
     }
 
-    if (iframeMsg?.envelope?._bname === "elementio" && "payload" in iframeMsg) {
+    const envelopeBname = iframeMsg?.envelope?.bname ?? iframeMsg?.envelope?._bname;
+    if (envelopeBname === "elementio" && "payload" in iframeMsg) {
       return iframeMsg.payload;
     }
 
@@ -242,10 +243,22 @@ const initElementInterface = (_stream_cache) => {
       return {};
     }
 
-    return {
-      ...(descriptorLabel && typeof descriptorLabel === "object" ? descriptorLabel : {}),
-      ...(incomingLabel && typeof incomingLabel === "object" ? incomingLabel : {}),
+    const normalizedDescriptorLabel =
+      descriptorLabel && typeof descriptorLabel === "object" ? descriptorLabel : {};
+    const normalizedIncomingLabel =
+      incomingLabel && typeof incomingLabel === "object" ? incomingLabel : {};
+    const mergedLabel = {
+      ...normalizedDescriptorLabel,
+      ...normalizedIncomingLabel,
     };
+    const lockedLabelKeys = ["source", "refnode", "routeKey", "nodeuuid", "tag"];
+    lockedLabelKeys.forEach((labelKey) => {
+      if (labelKey in normalizedDescriptorLabel) {
+        mergedLabel[labelKey] = normalizedDescriptorLabel[labelKey];
+      }
+    });
+
+    return mergedLabel;
   };
 
   const stableRuntimeElementRef = getStableRuntimeElementRef();
