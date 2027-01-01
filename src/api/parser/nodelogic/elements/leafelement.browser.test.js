@@ -110,6 +110,34 @@ describe("leafelement runtime trigger policy", () => {
     expect(secondElementioHandle).not.toBe(firstElementioHandle);
   });
 
+  it("does not throw when std element adapter props resolve undefined", async () => {
+    initStdElementPropsMock.mockReturnValueOnce(undefined);
+
+    const lambdactrl = createLambdaCtrl();
+    const dataflowlogic = await _leafelement.dataflow(lambdactrl)({
+      refnode: "element-node",
+      refnodedata: {
+        leaf: {
+          logic: {
+            type: "leafelement",
+            args: { elementname: "html" },
+          },
+        },
+      },
+      nodelambda: [],
+      contextuallambda: [],
+    });
+
+    expect(() =>
+      dataflowlogic([{ _stream: new Subject() }], {
+        _stream: new Subject(),
+        _config: {},
+      }),
+    ).not.toThrow();
+
+    expect(lambdactrl.gos.etaTree.leafio.elementioLUT["element-node"]).toBeUndefined();
+  });
+
   it("suppresses control-only stale replay when leafelement:html is opted into policy mode", async () => {
     const dataflowlogic = await _leafelement.dataflow(createLambdaCtrl())({
       refnode: "element-node",
