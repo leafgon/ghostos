@@ -456,63 +456,14 @@ const resolveLoopyDefaultLambdaSourceNode = ({ nodelambda, etaTree } = {}) => {
   return candidates[0];
 };
 
-const resolveLoopyDataflowInvocationRefnode = ({ sourceNodeCandidate, etaTree } = {}) => {
+const resolveLoopyDataflowInvocationRefnode = ({ sourceNodeCandidate } = {}) => {
   if (!sourceNodeCandidate) return undefined;
 
   const { nodeuuid: sourceNodeuuid, componentMeta } = sourceNodeCandidate;
   if (typeof sourceNodeuuid !== "string" || sourceNodeuuid.length === 0) return undefined;
   if (componentMeta?.scope !== "dataflow") return sourceNodeuuid;
 
-  const componentMembers =
-    etaTree?.graphcomponents?.components?.nodegroups?.[componentMeta.category]?.[componentMeta.idx];
-  if (!Array.isArray(componentMembers) || componentMembers.length === 0) return sourceNodeuuid;
-
-  const componentMemberSet = new Set(componentMembers);
-  if (!componentMemberSet.has(sourceNodeuuid)) return sourceNodeuuid;
-
-  const dataflowGraph = etaTree?.leafgraph?.graph?.dataflow;
-  if (!dataflowGraph || typeof dataflowGraph.inNeighbors !== "function") return sourceNodeuuid;
-
-  const getInComponentInNeighbors = (nodeuuid) => {
-    try {
-      const inNeighbors = dataflowGraph.inNeighbors(nodeuuid);
-      if (!Array.isArray(inNeighbors)) return [];
-      return inNeighbors.filter((neighborNodeuuid) => componentMemberSet.has(neighborNodeuuid));
-    } catch {
-      return [];
-    }
-  };
-
-  const upstreamTraversalSet = new Set([sourceNodeuuid]);
-  const traversalQueue = [sourceNodeuuid];
-  while (traversalQueue.length > 0) {
-    const currentNodeuuid = traversalQueue.shift();
-    getInComponentInNeighbors(currentNodeuuid).forEach((upstreamNodeuuid) => {
-      if (upstreamTraversalSet.has(upstreamNodeuuid)) return;
-      upstreamTraversalSet.add(upstreamNodeuuid);
-      traversalQueue.push(upstreamNodeuuid);
-    });
-  }
-
-  const upstreamStartNodes = [...upstreamTraversalSet].filter(
-    (nodeuuid) =>
-      getInComponentInNeighbors(nodeuuid).filter((upstreamNodeuuid) =>
-        upstreamTraversalSet.has(upstreamNodeuuid),
-      ).length === 0,
-  );
-  if (upstreamStartNodes.length === 0) return sourceNodeuuid;
-
-  const preferredInflowStartNode = upstreamStartNodes.find(
-    (nodeuuid) => resolveNodeLogicType({ etaTree, nodeuuid }) === "leafinflowport",
-  );
-  if (preferredInflowStartNode) return preferredInflowStartNode;
-
-  if (upstreamStartNodes.includes(sourceNodeuuid)) return sourceNodeuuid;
-
-  const firstComponentOrderedStartNode = componentMembers.find((nodeuuid) =>
-    upstreamStartNodes.includes(nodeuuid),
-  );
-  return firstComponentOrderedStartNode ?? upstreamStartNodes[0];
+  return sourceNodeuuid;
 };
 
 const resolveLoopyDefaultExecutor = async ({
@@ -535,8 +486,7 @@ const resolveLoopyDefaultExecutor = async ({
     etaTree?.graphcomponents?.components?.nodegroups?.[componentMeta.category]?.[componentMeta.idx];
   if (!Array.isArray(componentMembers) || componentMembers.length === 0) return defaultExecutor;
 
-  const componentInvocationRefnode =
-    resolveLoopyDataflowInvocationRefnode({ sourceNodeCandidate, etaTree }) ?? sourceNodeuuid;
+  const componentInvocationRefnode = sourceNodeuuid;
 
   try {
     const componentExecutor = await etaReduceDataflowComponent({

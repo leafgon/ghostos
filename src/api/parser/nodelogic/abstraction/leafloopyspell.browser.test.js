@@ -232,7 +232,7 @@ describe("leafloopyspell helper logic", () => {
     });
   });
 
-  it("resolves loopy component invocation to upstream inflow for self-iteration", () => {
+  it("keeps loopy component invocation anchored at source node for self-iteration", () => {
     const logicTypeByNode = {
       inflowNode: "leafinflowport",
       lispNode: "leaflisp",
@@ -279,7 +279,7 @@ describe("leafloopyspell helper logic", () => {
         },
         etaTree,
       }),
-    ).toBe("inflowNode");
+    ).toBe("spellNode");
   });
 
   it("keeps source node when loopy component has no upstream chain", () => {
