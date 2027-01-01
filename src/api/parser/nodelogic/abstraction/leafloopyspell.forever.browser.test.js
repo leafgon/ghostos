@@ -801,7 +801,7 @@ describe("leafloopyspell forever runtime", () => {
     });
   });
 
-  it("self-iteration invokes _default executor from upstream inflow root", async () => {
+  it("self-iteration invokes _default executor from canonical component member", async () => {
     const capturedIterationInputs = [];
 
     etaReduceLambdaGraphs.mockResolvedValue({

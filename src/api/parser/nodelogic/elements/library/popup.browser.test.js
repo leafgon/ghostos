@@ -47,7 +47,7 @@ const initPopupFlow = () => {
 };
 
 describe("popup leafelement", () => {
-  it("relays popup-routed elementio events into child callbacks when available", async () => {
+  it("keeps non-lifecycle elementio events on popup output stream", async () => {
     const childCallback = vi.fn();
     const { popupProps, output$obj, datainput$, ctrlinput$ } = initPopupFlow();
     const ctrlSub = output$obj._control._stream.subscribe(() => {});
@@ -80,16 +80,16 @@ describe("popup leafelement", () => {
       );
       await wait(40);
 
-      expect(childCallback).toHaveBeenCalledTimes(1);
-      expect(childCallback).toHaveBeenCalledWith({
-        _bname: "hero.pick",
-        _content: { action: "pick-topic", topic: "intro" },
-      });
+      expect(childCallback).not.toHaveBeenCalled();
 
       const directPopupElementioOutputs = outputs.filter(
         (value) => value?._bname === "elementio" && value?._content?.element !== "popup",
       );
-      expect(directPopupElementioOutputs).toHaveLength(0);
+      expect(directPopupElementioOutputs).toHaveLength(1);
+      expect(directPopupElementioOutputs[0]?._content).toEqual({
+        _bname: "hero.pick",
+        _content: { action: "pick-topic", topic: "intro" },
+      });
     } finally {
       ctrlSub.unsubscribe();
     }

@@ -421,98 +421,76 @@ const resolveNodeLogicType = ({ etaTree, nodeuuid } = {}) => {
   }
 };
 
-const resolveLoopyDefaultLambdaSourceNode = ({ nodelambda, etaTree } = {}) => {
+const resolveLoopyDefaultLambdaComponent = ({ nodelambda, etaTree } = {}) => {
   if (!Array.isArray(nodelambda) || nodelambda.length === 0) return undefined;
 
-  const candidates = nodelambda
-    .map((nodeuuid) => {
-      const componentMeta = etaTree?.graphcomponents?.components?.lut?.[nodeuuid];
-      if (!componentMeta || componentMeta.category !== "lambda") return undefined;
+  const componentLUT = etaTree?.graphcomponents?.components?.lut;
+  const componentNodegroups = etaTree?.graphcomponents?.components?.nodegroups;
+  if (!componentLUT || !componentNodegroups) return undefined;
 
-      const nodeType = resolveNodeLogicType({ etaTree, nodeuuid });
-      if (nodeType === undefined || nodeType === "leaflabel") return undefined;
+  const seenComponentKeys = new Set();
+
+  const componentCandidates = nodelambda
+    .map((nodeuuid) => {
+      const componentMeta = componentLUT?.[nodeuuid];
+      if (
+        !componentMeta ||
+        componentMeta.category !== "lambda" ||
+        componentMeta.scope !== "dataflow"
+      ) {
+        return undefined;
+      }
+
+      const componentMembers = componentNodegroups?.[componentMeta.category]?.[componentMeta.idx];
+      if (!Array.isArray(componentMembers) || componentMembers.length === 0) return undefined;
+
+      const componentKey = `${componentMeta.category}:${componentMeta.idx}`;
+      if (seenComponentKeys.has(componentKey)) return undefined;
+      seenComponentKeys.add(componentKey);
 
       return {
-        nodeuuid,
+        componentKey,
         componentMeta,
-        nodeType,
+        componentMembers,
       };
     })
     .filter((candidate) => candidate !== undefined);
 
-  if (candidates.length === 0) return undefined;
+  if (componentCandidates.length === 0) return undefined;
 
-  const preferred = candidates.find(
-    (candidate) =>
-      candidate.nodeType === "leafspell" && candidate.componentMeta.scope === "dataflow",
+  const preferredLeafspellComponent = componentCandidates.find((componentCandidate) =>
+    componentCandidate.componentMembers.some(
+      (nodeuuid) => resolveNodeLogicType({ etaTree, nodeuuid }) === "leafspell",
+    ),
   );
-  if (preferred) return preferred;
 
-  const dataflowScoped = candidates.find(
-    (candidate) => candidate.componentMeta.scope === "dataflow",
-  );
-  if (dataflowScoped) return dataflowScoped;
-
-  return candidates[0];
+  return preferredLeafspellComponent ?? componentCandidates[0];
 };
 
-const resolveLoopyDataflowInvocationRefnode = ({ sourceNodeCandidate, etaTree } = {}) => {
-  if (!sourceNodeCandidate) return undefined;
-
-  const { nodeuuid: sourceNodeuuid, componentMeta } = sourceNodeCandidate;
-  if (typeof sourceNodeuuid !== "string" || sourceNodeuuid.length === 0) return undefined;
-  if (componentMeta?.scope !== "dataflow") return sourceNodeuuid;
-
-  const componentMembers =
-    etaTree?.graphcomponents?.components?.nodegroups?.[componentMeta.category]?.[componentMeta.idx];
-  if (!Array.isArray(componentMembers) || componentMembers.length === 0) return sourceNodeuuid;
+const resolveLoopyDataflowInvocationRefnode = ({ loopyLambdaComponent, etaTree } = {}) => {
+  const componentMembers = loopyLambdaComponent?.componentMembers;
+  if (!Array.isArray(componentMembers) || componentMembers.length === 0) return undefined;
 
   const componentMemberSet = new Set(componentMembers);
-  if (!componentMemberSet.has(sourceNodeuuid)) return sourceNodeuuid;
+  const startNodeCandidates = componentMembers.filter((nodeuuid) => {
+    const inNeighborNodes = etaTree?.leafgraph?.graph?.dataflow?.inNeighbors?.(nodeuuid) ?? [];
+    const inComponentInNeighbors = inNeighborNodes.filter((neighboruuid) =>
+      componentMemberSet.has(neighboruuid),
+    );
+    return inComponentInNeighbors.length === 0;
+  });
 
-  const dataflowGraph = etaTree?.leafgraph?.graph?.dataflow;
-  if (!dataflowGraph || typeof dataflowGraph.inNeighbors !== "function") return sourceNodeuuid;
+  const candidateNodes = startNodeCandidates.length > 0 ? startNodeCandidates : componentMembers;
+  const executableCandidateNodes = candidateNodes.filter((nodeuuid) => {
+    const nodeType = resolveNodeLogicType({ etaTree, nodeuuid });
+    return nodeType !== "leaflabel";
+  });
 
-  const getInComponentInNeighbors = (nodeuuid) => {
-    try {
-      const inNeighbors = dataflowGraph.inNeighbors(nodeuuid);
-      if (!Array.isArray(inNeighbors)) return [];
-      return inNeighbors.filter((neighborNodeuuid) => componentMemberSet.has(neighborNodeuuid));
-    } catch {
-      return [];
-    }
-  };
+  const prioritizedNodes =
+    executableCandidateNodes.length > 0 ? executableCandidateNodes : candidateNodes;
+  if (prioritizedNodes.length === 0) return undefined;
 
-  const upstreamTraversalSet = new Set([sourceNodeuuid]);
-  const traversalQueue = [sourceNodeuuid];
-  while (traversalQueue.length > 0) {
-    const currentNodeuuid = traversalQueue.shift();
-    getInComponentInNeighbors(currentNodeuuid).forEach((upstreamNodeuuid) => {
-      if (upstreamTraversalSet.has(upstreamNodeuuid)) return;
-      upstreamTraversalSet.add(upstreamNodeuuid);
-      traversalQueue.push(upstreamNodeuuid);
-    });
-  }
-
-  const upstreamStartNodes = [...upstreamTraversalSet].filter(
-    (nodeuuid) =>
-      getInComponentInNeighbors(nodeuuid).filter((upstreamNodeuuid) =>
-        upstreamTraversalSet.has(upstreamNodeuuid),
-      ).length === 0,
-  );
-  if (upstreamStartNodes.length === 0) return sourceNodeuuid;
-
-  const preferredInflowStartNode = upstreamStartNodes.find(
-    (nodeuuid) => resolveNodeLogicType({ etaTree, nodeuuid }) === "leafinflowport",
-  );
-  if (preferredInflowStartNode) return preferredInflowStartNode;
-
-  if (upstreamStartNodes.includes(sourceNodeuuid)) return sourceNodeuuid;
-
-  const firstComponentOrderedStartNode = componentMembers.find((nodeuuid) =>
-    upstreamStartNodes.includes(nodeuuid),
-  );
-  return firstComponentOrderedStartNode ?? upstreamStartNodes[0];
+  return [...prioritizedNodes].sort()[0];
 };
 
 const resolveLoopyDefaultExecutor = async ({
@@ -525,23 +503,21 @@ const resolveLoopyDefaultExecutor = async ({
   const defaultExecutor = reducedLambdaObj?._default;
   if (typeof defaultExecutor !== "function") return defaultExecutor;
 
-  const sourceNodeCandidate = resolveLoopyDefaultLambdaSourceNode({ nodelambda, etaTree });
-  if (!sourceNodeCandidate) return defaultExecutor;
+  const loopyLambdaComponent = resolveLoopyDefaultLambdaComponent({ nodelambda, etaTree });
+  if (!loopyLambdaComponent) return defaultExecutor;
 
-  const { nodeuuid: sourceNodeuuid, componentMeta } = sourceNodeCandidate;
-  if (componentMeta.scope !== "dataflow") return defaultExecutor;
-
-  const componentMembers =
-    etaTree?.graphcomponents?.components?.nodegroups?.[componentMeta.category]?.[componentMeta.idx];
-  if (!Array.isArray(componentMembers) || componentMembers.length === 0) return defaultExecutor;
-
-  const componentInvocationRefnode =
-    resolveLoopyDataflowInvocationRefnode({ sourceNodeCandidate, etaTree }) ?? sourceNodeuuid;
+  const componentInvocationRefnode = resolveLoopyDataflowInvocationRefnode({
+    loopyLambdaComponent,
+    etaTree,
+  });
+  if (typeof componentInvocationRefnode !== "string" || componentInvocationRefnode.length === 0) {
+    return defaultExecutor;
+  }
 
   try {
     const componentExecutor = await etaReduceDataflowComponent({
       refnode: componentInvocationRefnode,
-      component_members: componentMembers,
+      component_members: loopyLambdaComponent.componentMembers,
       contextuallambda,
       etaTree,
     });
@@ -1989,6 +1965,6 @@ export {
   parseAwaitLoopTimeoutConfig,
   hasForeverTimedOut,
   resolveLoopyPostOutput,
-  resolveLoopyDefaultLambdaSourceNode,
+  resolveLoopyDefaultLambdaComponent,
   resolveLoopyDataflowInvocationRefnode,
 };

@@ -45,7 +45,6 @@ const initElementInterface = (_stream_cache) => {
   //const _outflow_data$ = new BehaviorSubject(raceConditionError);
   const _outflow_data$ = new Subject();
   const elementioInput$ = new Subject();
-  let latestChildElementioCallbacks = [];
 
   const _leaflogic = (input$objArr, controlflow$obj) => {
     const _ctrl_out$ = controlflow$obj._stream.pipe(
@@ -129,10 +128,6 @@ const initElementInterface = (_stream_cache) => {
               const childElements = Array.isArray(_child_elements)
                 ? _child_elements
                 : [_child_elements];
-              latestChildElementioCallbacks = childElements
-                .map((entry) => entry?.element?.componentdata?.callback)
-                .filter((callback) => typeof callback === "function");
-
               return formatElementFlowdata(
                 {
                   element: {
@@ -176,17 +171,6 @@ const initElementInterface = (_stream_cache) => {
               );
               //return doUnbottle("screenio", _in);
             } else if (_in._bname === "elementio") {
-              const isPopupLifecycleElementio = _in?._content?.element === "popup";
-              if (!isPopupLifecycleElementio && latestChildElementioCallbacks.length > 0) {
-                latestChildElementioCallbacks.forEach((callback) => {
-                  try {
-                    callback(_in?._content);
-                  } catch (error) {
-                    console.error("popup child elementio relay failed", error);
-                  }
-                });
-                return undefined;
-              }
               return _in;
             }
             return undefined;
