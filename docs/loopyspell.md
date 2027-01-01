@@ -9,3 +9,21 @@ Self iteration is enabled only when a lambda-connected `iterate:<count>` label a
 After each iteration, the lambda result is bottled as `feedback` with `_label.tag` set to the loopy node UUID. On iterations after the first, that prior `feedback` bottle is injected into the next input crate before `_default` runs. Only the final (nth) iteration emits downstream. That final downstream emission is normalized into a crate form; non-crate outputs are wrapped into an `output` bottle tagged with the loopy node UUID. When the loop termination condition is reached, the emitted crate also includes a `termination` bottle describing how the loop ended (for iterate mode: `mode: "iterate"` and `reason: "iterate-count-reached"`). After that final emission, the loopy node unsubscribes from upstream data and ignores further inport events.
 
 For live `breezyforest/tests` replay, run `npm run test:loopy-iterate-local`. The exact returned payload depends on the graph currently stored in `breezyforest/tests`, including iterate labels and crate wiring. The UI replay harness is `npm run test:test3-loopy-ui-local`; see its CLI options for `test-loopy-ui2` and the screenio callback path.
+
+## etaTree `_default` lambda model (component-level)
+
+The etaTree model treats `_default` lambda relationships as **node-to-component**
+associations, not node-to-node associations.
+
+- A lambda edge from a node (for example `leafloopyspell`) to any member node
+  inside a connected dataflow lambda component selects that whole component as
+  the `_default` lambda graph.
+- The lambda-linked node itself is only a component membership entry point; it
+  does not carry special execution meaning.
+- Invocation reference-node selection is resolved from component topology
+  (canonical component start members), not from the incidental lambda-linked
+  node UUID.
+
+This rule is not loopyspell-specific. The same etaTree component semantics apply
+to `_default` lambda execution for `leafspelldef` and other nodes that invoke
+unlabeled dataflow lambda graphs.
