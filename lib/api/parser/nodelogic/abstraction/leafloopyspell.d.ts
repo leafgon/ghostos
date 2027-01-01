@@ -17,3 +17,9 @@ export function resolveLoopyPostOutput({ isBypass, hasStreamLabel, invokeOutput,
     loopydata_cache: any;
     idxcache: any;
 };
+export function resolveLoopyDefaultLambdaSourceNode({ nodelambda, etaTree }?: {}): {
+    nodeuuid: any;
+    componentMeta: any;
+    nodeType: any;
+} | undefined;
+export function resolveLoopyDataflowInvocationRefnode({ sourceNodeCandidate, etaTree }?: {}): any;

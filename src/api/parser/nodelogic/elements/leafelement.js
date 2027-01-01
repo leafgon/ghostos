@@ -622,7 +622,7 @@ const _leafelement = {
         //);
         //const consolidated_input$objArr = [combineDataflows(refnode, input$objArr)];
         //const consolidated_input$objArr = [{_stream: chronosDataflow(controlflow$obj._stream, input$objArr.map(_$obj=>_$obj._stream), false, CHRONOSTYPE_SYNC, {time: 10000})}];
-        if ("elementio$" in _std_elements_props) {
+        if (_std_elements_props && "elementio$" in _std_elements_props) {
           // make elementio$ handle of the current leafelement accessable from etaTree
           // currently leafelement of type prompt supports this feature.
           if (
@@ -652,10 +652,10 @@ const _leafelement = {
           undefined,
           { ...node_context, metastep: "element " + elementname },
           {
-            leaflogic: _std_elements_props ? _std_elements_props.leaflogic : undefined,
+            leaflogic: _std_elements_props?.leaflogic,
             datalogic: {
-              pre: _std_elements_props ? _std_elements_props.datalogic.pre : undefined,
-              post: _std_elements_props ? _std_elements_props.datalogic.post : undefined,
+              pre: _std_elements_props?.datalogic?.pre,
+              post: _std_elements_props?.datalogic?.post,
             },
           },
         );

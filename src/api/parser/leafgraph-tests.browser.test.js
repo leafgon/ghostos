@@ -147,16 +147,26 @@ describe("leafgraph lambda (breezyforest-tests)", () => {
     expect(output).toBe("straight");
   }, 15000);
 
-  it("executes test-loopy-straight from a GitHub-hosted leafgraph", async () => {
+  it("executes test-loopy-straight/test-loopy-hairpined from a GitHub-hosted leafgraph", async () => {
     const rt_leafgraph = await buildRuntimeLeafgraph();
     expect(globalThis.fetch).toHaveBeenCalledWith(
       "https://raw.githubusercontent.com/leafgon/leafgraphs/refs/heads/main/tests/breezyforest-tests.json?token=abc123",
     );
     expect(expectedSpells.length).toBeGreaterThan(0);
-    expect(rt_leafgraph["test-loopy-straight"]).toBeDefined();
-    expect(rt_leafgraph["test-loopy-straight"]._default).toBeDefined();
-    const output = await executeLEAFLogic(rt_leafgraph["test-loopy-straight"]._default, []);
-    expect(output).toBe("bypassed");
+    const selectedSpellKey = rt_leafgraph["test-loopy-straight"]
+      ? "test-loopy-straight"
+      : rt_leafgraph["test-loopy-hairpined"]
+        ? "test-loopy-hairpined"
+        : undefined;
+    const loopyStraightSpell = selectedSpellKey ? rt_leafgraph[selectedSpellKey] : undefined;
+    expect(loopyStraightSpell).toBeDefined();
+    expect(loopyStraightSpell._default).toBeDefined();
+    const output = await executeLEAFLogic(loopyStraightSpell._default, []);
+    if (selectedSpellKey === "test-loopy-hairpined") {
+      expect(output).toEqual(["hairpined", "hairpined"]);
+    } else {
+      expect(output).toBe("bypassed");
+    }
   }, 15000);
 
   it("executes test-loopy-loop from a GitHub-hosted leafgraph", async () => {

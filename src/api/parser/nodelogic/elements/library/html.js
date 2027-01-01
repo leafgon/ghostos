@@ -19,6 +19,71 @@ import { doBottle, doUnbottle } from "../../datautils/bottling.js";
 
 const cachekeys = {
   TEMPLATE: "_html_template",
+  RUNTIME_ELEMENT_REF: "_html_runtime_element_ref",
+  RUNTIME_INTERACTION_TOKENS: "_html_runtime_interaction_tokens",
+};
+
+const HTML_ELEMENTIO_DESCRIPTOR_SCHEMA = "leaf-screenio-elementio-v1";
+const DEFAULT_ELEMENTIO_PAYLOAD_MAX_BYTES = 64 * 1024;
+
+const HtmlRuntimeElementRefPolicy = Object.freeze({
+  STABLE: "stable",
+  RANDOM_PER_RENDER: "random-per-render",
+});
+
+const makeRuntimeElementRef = () => {
+  return typeof globalThis?.crypto?.randomUUID === "function"
+    ? globalThis.crypto.randomUUID()
+    : `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}`;
+};
+
+const normalizeRuntimeElementRefPolicy = (policy) => {
+  if (typeof policy !== "string") {
+    return undefined;
+  }
+  const normalized = policy.trim().toLowerCase().replace(/^:/, "");
+  if (["stable", "cache-stable", "stable-cache"].includes(normalized)) {
+    return HtmlRuntimeElementRefPolicy.STABLE;
+  }
+  if (["change", "random", "random-per-render", "per-render-random"].includes(normalized)) {
+    return HtmlRuntimeElementRefPolicy.RANDOM_PER_RENDER;
+  }
+  return undefined;
+};
+
+const resolveRuntimeElementRefPolicyFromPayload = (payload) => {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return undefined;
+  }
+
+  const htmlOptions = [
+    payload._html,
+    payload[":_html"],
+    payload.html,
+    payload[":html"],
+    payload.htmlOptions,
+    payload._htmlOptions,
+  ].find((candidate) => candidate && typeof candidate === "object" && !Array.isArray(candidate));
+
+  const candidatePolicies = [
+    payload.refpolicy,
+    payload[":refpolicy"],
+    payload.runtimeElementRefPolicy,
+    payload.runtimeElementIdPolicy,
+    htmlOptions?.refpolicy,
+    htmlOptions?.[":refpolicy"],
+    htmlOptions?.runtimeElementRefPolicy,
+    htmlOptions?.runtimeElementIdPolicy,
+  ];
+
+  for (const candidatePolicy of candidatePolicies) {
+    const normalizedPolicy = normalizeRuntimeElementRefPolicy(candidatePolicy);
+    if (normalizedPolicy) {
+      return normalizedPolicy;
+    }
+  }
+
+  return undefined;
 };
 /*
  * spark_dev_note: 25/Apr/2023
@@ -47,10 +112,156 @@ const initElementInterface = (_stream_cache) => {
   const template_parse_sync$ = new Subject();
   const pendingElementioInputs = [];
   let isElementioRuntimeReady = false;
-  const runtimeElementRef =
-    typeof globalThis?.crypto?.randomUUID === "function"
-      ? globalThis.crypto.randomUUID()
-      : `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}`;
+
+  const getStableRuntimeElementRef = () => {
+    const cachedRuntimeElementRef = _stream_cache?.[cachekeys.RUNTIME_ELEMENT_REF];
+    if (typeof cachedRuntimeElementRef === "string" && cachedRuntimeElementRef.length > 0) {
+      return cachedRuntimeElementRef;
+    }
+
+    const runtimeElementRef = makeRuntimeElementRef();
+    if (_stream_cache) {
+      _stream_cache[cachekeys.RUNTIME_ELEMENT_REF] = runtimeElementRef;
+    }
+    return runtimeElementRef;
+  };
+
+  const resolveRuntimeElementRefPolicy = (dataIn) => {
+    const inputList = [dataIn].flat();
+    for (let idx = inputList.length - 1; idx >= 0; idx -= 1) {
+      const inputData = inputList[idx];
+      const inputPayload = isBottle(inputData) ? inputData?._content : inputData;
+      const runtimeElementRefPolicy = resolveRuntimeElementRefPolicyFromPayload(inputPayload);
+      if (runtimeElementRefPolicy) {
+        return runtimeElementRefPolicy;
+      }
+    }
+
+    return HtmlRuntimeElementRefPolicy.STABLE;
+  };
+
+  const resolveRuntimeElementRef = (dataIn) => {
+    const runtimeElementRefPolicy = resolveRuntimeElementRefPolicy(dataIn);
+    if (runtimeElementRefPolicy === HtmlRuntimeElementRefPolicy.RANDOM_PER_RENDER) {
+      return makeRuntimeElementRef();
+    }
+    return getStableRuntimeElementRef();
+  };
+
+  const getRuntimeInteractionToken = (runtimeElementRef) => {
+    if (!runtimeElementRef || typeof runtimeElementRef !== "string") {
+      return makeRuntimeElementRef();
+    }
+
+    if (!_stream_cache || typeof _stream_cache !== "object") {
+      return makeRuntimeElementRef();
+    }
+
+    const runtimeInteractionTokens =
+      _stream_cache[cachekeys.RUNTIME_INTERACTION_TOKENS] ||
+      (_stream_cache[cachekeys.RUNTIME_INTERACTION_TOKENS] = {});
+    const cachedToken = runtimeInteractionTokens[runtimeElementRef];
+    if (typeof cachedToken === "string" && cachedToken.length > 0) {
+      return cachedToken;
+    }
+
+    const runtimeInteractionToken = makeRuntimeElementRef();
+    runtimeInteractionTokens[runtimeElementRef] = runtimeInteractionToken;
+    return runtimeInteractionToken;
+  };
+
+  const buildElementioInteractionSpec = (runtimeElementRef) => {
+    const targetRefnode = String(_stream_cache?.[ElemCacheKeyLUT.REFNODE] ?? "");
+    const routeKey = targetRefnode || String(runtimeElementRef ?? "");
+    const runtimeInteractionToken = getRuntimeInteractionToken(runtimeElementRef);
+    const baseLabel = {
+      source: "ghostos:leafelement/html",
+      refnode: targetRefnode,
+      routeKey,
+      nodeuuid: runtimeElementRef,
+      tag: runtimeElementRef,
+    };
+
+    return {
+      schemaVersion: HTML_ELEMENTIO_DESCRIPTOR_SCHEMA,
+      mode: "descriptor",
+      route: {
+        routeKey,
+        targetRefnode,
+        sourceNodeuuid: runtimeElementRef,
+      },
+      transport: {
+        kind: "iframe-postmessage",
+        eventType: "elementio",
+        iframeId: `iframe-${runtimeElementRef}`,
+      },
+      security: {
+        sessionToken: runtimeInteractionToken,
+        capabilityToken: runtimeInteractionToken,
+        maxPayloadBytes: DEFAULT_ELEMENTIO_PAYLOAD_MAX_BYTES,
+      },
+      envelope: {
+        bname: "elementio",
+        label: baseLabel,
+      },
+    };
+  };
+
+  const resolveElementioMessagePayload = (iframeMsg) => {
+    if (isBottle(iframeMsg) && iframeMsg?._bname === "elementio") {
+      return iframeMsg._content;
+    }
+
+    if (!iframeMsg || typeof iframeMsg !== "object") {
+      return iframeMsg;
+    }
+
+    if (iframeMsg?.kind === "leaf-elementio" && "payload" in iframeMsg) {
+      return iframeMsg.payload;
+    }
+
+    const envelopeBname = iframeMsg?.envelope?.bname ?? iframeMsg?.envelope?._bname;
+    if (envelopeBname === "elementio" && "payload" in iframeMsg) {
+      return iframeMsg.payload;
+    }
+
+    return iframeMsg;
+  };
+
+  const resolveElementioMessageLabel = (iframeMsg, interactionSpec) => {
+    const descriptorLabel =
+      interactionSpec && typeof interactionSpec === "object"
+        ? interactionSpec?.envelope?.label
+        : undefined;
+    const incomingLabel =
+      iframeMsg && typeof iframeMsg === "object" && iframeMsg._label ? iframeMsg._label : undefined;
+
+    if (
+      (!descriptorLabel || typeof descriptorLabel !== "object") &&
+      (!incomingLabel || typeof incomingLabel !== "object")
+    ) {
+      return {};
+    }
+
+    const normalizedDescriptorLabel =
+      descriptorLabel && typeof descriptorLabel === "object" ? descriptorLabel : {};
+    const normalizedIncomingLabel =
+      incomingLabel && typeof incomingLabel === "object" ? incomingLabel : {};
+    const mergedLabel = {
+      ...normalizedDescriptorLabel,
+      ...normalizedIncomingLabel,
+    };
+    const lockedLabelKeys = ["source", "refnode", "routeKey", "nodeuuid", "tag"];
+    lockedLabelKeys.forEach((labelKey) => {
+      if (labelKey in normalizedDescriptorLabel) {
+        mergedLabel[labelKey] = normalizedDescriptorLabel[labelKey];
+      }
+    });
+
+    return mergedLabel;
+  };
+
+  const stableRuntimeElementRef = getStableRuntimeElementRef();
 
   const queueOrEmitElementio = (payload) => {
     if (payload === undefined) return;
@@ -312,6 +523,8 @@ const initElementInterface = (_stream_cache) => {
           return _combined_in[0]; // relay ctrl signal
         } else if (_template_fn !== undefined) {
           const processed_html = _do_datalogic(_data_in, _template_fn);
+          const runtimeElementRef = resolveRuntimeElementRef(_data_in);
+          const interactionSpec = buildElementioInteractionSpec(runtimeElementRef);
 
           const node_output = formatElementFlowdata(
             {
@@ -323,8 +536,14 @@ const initElementInterface = (_stream_cache) => {
                   //etaTree: lambdactrl.gos.etaTree,
                   innerhtml: processed_html, //Array.isArray(data_in) ? data_in : [data_in],
                   callback: (iframe_msg) => {
-                    elementioIngress$.next(doBottle("elementio", iframe_msg));
+                    const elementioPayload = resolveElementioMessagePayload(iframe_msg);
+                    const elementioLabel = resolveElementioMessageLabel(
+                      iframe_msg,
+                      interactionSpec,
+                    );
+                    elementioIngress$.next(doBottle("elementio", elementioPayload, elementioLabel));
                   },
+                  interactionSpec,
                   //margin: marginval ? marginval[0] : 1,
                   //fieldwidth: fieldwidthval ? fieldwidthval[0] : '25ch',
                   ..._stream_cache[ElemCacheKeyLUT.RTCONTEXT],
@@ -365,7 +584,7 @@ const initElementInterface = (_stream_cache) => {
 
   return {
     elementio$: elementioIngress$,
-    elementioRefnodes: [_stream_cache[ElemCacheKeyLUT.REFNODE], runtimeElementRef],
+    elementioRefnodes: [_stream_cache[ElemCacheKeyLUT.REFNODE], stableRuntimeElementRef],
     leaflogic: _leaflogic,
     datalogic: {
       pre: _datalogic_pre,

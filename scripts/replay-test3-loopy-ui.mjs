@@ -46,7 +46,7 @@ const resolveDefaultGraphPath = async () => {
 
 const usage = () => {
   console.error(
-    "usage: replay-test3-loopy-ui.mjs [--graph <graph.json>] [--refnode <uuid>] [--timeout-ms <ms>] [--wait-guard-ms <ms>] [--mode <await|forever|both>] [--assert-mode <default|ui2-raw|ui2-nonempty>] [--entry-mode <loopy-direct|synthetic-caller>] [--interaction-mode <direct-input|screenio-callback>] [--strict-warmup <true|false>] [--verbose <true|false>]",
+    "usage: replay-test3-loopy-ui.mjs [--graph <graph.json>] [--refnode <uuid>] [--timeout-ms <ms>] [--wait-guard-ms <ms>] [--mode <await|forever|both>] [--assert-mode <default|ui2-raw|ui2-nonempty>] [--entry-mode <loopy-direct|synthetic-caller>] [--interaction-mode <direct-input|screenio-callback|screenio-descriptor|screenio-auto>] [--strict-warmup <true|false>] [--verbose <true|false>]",
   );
 };
 
@@ -104,8 +104,14 @@ const parseArgs = async (argv) => {
   }
 
   const interactionMode = options["interaction-mode"] ?? DEFAULT_INTERACTION_MODE;
-  if (!new Set(["direct-input", "screenio-callback"]).has(interactionMode)) {
-    throw new Error("--interaction-mode must be one of: direct-input, screenio-callback");
+  if (
+    !new Set(["direct-input", "screenio-callback", "screenio-descriptor", "screenio-auto"]).has(
+      interactionMode,
+    )
+  ) {
+    throw new Error(
+      "--interaction-mode must be one of: direct-input, screenio-callback, screenio-descriptor, screenio-auto",
+    );
   }
 
   const verboseRaw = options.verbose ?? "false";
@@ -578,15 +584,59 @@ const collectElementCallbacksFromPayload = (payload, callbacks, visited) => {
   );
 };
 
+const collectElementInteractionSpecsFromPayload = (payload, interactionSpecs, visited) => {
+  if (payload === null || payload === undefined) return;
+  if (typeof payload === "function") return;
+  if (typeof payload !== "object") return;
+  if (visited.has(payload)) return;
+  visited.add(payload);
+
+  if (Array.isArray(payload)) {
+    payload.forEach((entry) =>
+      collectElementInteractionSpecsFromPayload(entry, interactionSpecs, visited),
+    );
+    return;
+  }
+
+  const element = payload?.element;
+  if (element && typeof element === "object") {
+    const interactionSpec = element?.componentdata?.interactionSpec;
+    if (interactionSpec && typeof interactionSpec === "object") {
+      interactionSpecs.push({
+        interactionSpec,
+        nodeuuid: element?.nodeuuid,
+        leafnodeuuid: element?.leafnodeuuid,
+        type: element?.type,
+      });
+    }
+    collectElementInteractionSpecsFromPayload(
+      element?.componentdata?.children,
+      interactionSpecs,
+      visited,
+    );
+  }
+
+  Object.values(payload).forEach((entry) =>
+    collectElementInteractionSpecsFromPayload(entry, interactionSpecs, visited),
+  );
+};
+
 const createHarnessLeafIO = () => {
   const screenioWrites = [];
   const capturedElementCallbacks = [];
+  const capturedElementInteractionSpecs = [];
 
   const harvestCallbacks = (writeEnvelope) => {
     const callbacks = [];
     collectElementCallbacksFromPayload(writeEnvelope?.data, callbacks, new Set());
     if (callbacks.length > 0) {
       capturedElementCallbacks.push(...callbacks);
+    }
+
+    const interactionSpecs = [];
+    collectElementInteractionSpecsFromPayload(writeEnvelope?.data, interactionSpecs, new Set());
+    if (interactionSpecs.length > 0) {
+      capturedElementInteractionSpecs.push(...interactionSpecs);
     }
   };
 
@@ -626,6 +676,7 @@ const createHarnessLeafIO = () => {
     setLEAFIOCallback: () => {},
     getCapturedScreenioWrites: () => [...screenioWrites],
     getCapturedElementCallbacks: () => [...capturedElementCallbacks],
+    getCapturedElementInteractionSpecs: () => [...capturedElementInteractionSpecs],
     resolveLatestElementCallback: ({ preferredType } = {}) => {
       if (capturedElementCallbacks.length === 0) return undefined;
       if (!preferredType) return capturedElementCallbacks[capturedElementCallbacks.length - 1];
@@ -636,6 +687,19 @@ const createHarnessLeafIO = () => {
         }
       }
       return capturedElementCallbacks[capturedElementCallbacks.length - 1];
+    },
+    resolveLatestElementInteractionSpec: ({ preferredType } = {}) => {
+      if (capturedElementInteractionSpecs.length === 0) return undefined;
+      if (!preferredType) {
+        return capturedElementInteractionSpecs[capturedElementInteractionSpecs.length - 1];
+      }
+      for (let index = capturedElementInteractionSpecs.length - 1; index >= 0; index -= 1) {
+        const entry = capturedElementInteractionSpecs[index];
+        if (entry?.type === preferredType) {
+          return entry;
+        }
+      }
+      return capturedElementInteractionSpecs[capturedElementInteractionSpecs.length - 1];
     },
   };
 };
@@ -830,6 +894,84 @@ const runScenario = async ({
       return false;
     };
 
+    const waitForElementInteractionSpec = async ({
+      preferredType = "html",
+      timeoutWindowMs,
+    } = {}) => {
+      const deadline = Date.now() + timeoutWindowMs;
+      while (Date.now() <= deadline) {
+        const interactionHit = leafio?.resolveLatestElementInteractionSpec?.({ preferredType });
+        if (interactionHit?.interactionSpec && typeof interactionHit.interactionSpec === "object") {
+          return interactionHit;
+        }
+        await wait(Math.min(20, Math.max(1, deadline - Date.now())));
+      }
+      return undefined;
+    };
+
+    const emitDescriptorInput = async ({ action, topic }) => {
+      const interactionHit = await waitForElementInteractionSpec({
+        preferredType: "html",
+        timeoutWindowMs: Math.max(waitGuardMs * 4, 120),
+      });
+
+      if (!interactionHit?.interactionSpec || typeof interactionHit.interactionSpec !== "object") {
+        return false;
+      }
+
+      const route =
+        interactionHit.interactionSpec?.route &&
+        typeof interactionHit.interactionSpec.route === "object"
+          ? interactionHit.interactionSpec.route
+          : {};
+      const envelope =
+        interactionHit.interactionSpec?.envelope &&
+        typeof interactionHit.interactionSpec.envelope === "object"
+          ? interactionHit.interactionSpec.envelope
+          : {};
+
+      const routeTargetRefnode =
+        typeof route.targetRefnode === "string" && route.targetRefnode.length > 0
+          ? route.targetRefnode
+          : typeof route.routeKey === "string" && route.routeKey.length > 0
+            ? route.routeKey
+            : typeof interactionHit?.leafnodeuuid === "string" &&
+                interactionHit.leafnodeuuid.length > 0
+              ? interactionHit.leafnodeuuid
+              : undefined;
+
+      if (!routeTargetRefnode) {
+        return false;
+      }
+
+      const elementioIngress = leafio?.elementioLUT?.[routeTargetRefnode];
+      if (!elementioIngress || typeof elementioIngress.next !== "function") {
+        return false;
+      }
+
+      const baseLabel = envelope?.label && typeof envelope.label === "object" ? envelope.label : {};
+      const replayLabel = {
+        ...baseLabel,
+        source: `local-replay/${label}/descriptor`,
+      };
+      const replayBottle = {
+        _bname:
+          typeof envelope?.bname === "string" && envelope.bname.length > 0
+            ? envelope.bname
+            : "elementio",
+        _content: {
+          action,
+          topic,
+        },
+        _label: replayLabel,
+      };
+
+      elementioIngress.next(replayBottle);
+      ctrlInput$.next(CTRL_ACCIO_BOTTLE);
+      await wait(waitGuardMs);
+      return true;
+    };
+
     if (assertMode !== "default" && strictWarmup) {
       await emitDirectInput({
         action: "warmup",
@@ -871,6 +1013,59 @@ const runScenario = async ({
       if (!thirdViaCallback) {
         await emitDirectInput({ action: "click-c", topic: "footer" });
       }
+    } else if (interactionMode === "screenio-descriptor") {
+      await emitDirectInput({
+        action: "invoke",
+        topic: "bootstrap",
+        sourceSuffix: "/bootstrap",
+      });
+
+      const descriptorReady = await waitForElementInteractionSpec({
+        preferredType: "html",
+        timeoutWindowMs: Math.max(waitGuardMs * 4, 120),
+      });
+      if (descriptorReady?.interactionSpec) {
+        dataEvents.length = 0;
+        rawDataEvents.length = 0;
+        controlEvents.length = 0;
+      }
+
+      const firstViaDescriptor = await emitDescriptorInput({ action: "click-a", topic: "hero" });
+      if (!firstViaDescriptor) {
+        await emitDirectInput({ action: "click-a", topic: "hero" });
+      }
+
+      const secondViaDescriptor = await emitDescriptorInput({ action: "click-b", topic: "cards" });
+      if (!secondViaDescriptor) {
+        await emitDirectInput({ action: "click-b", topic: "cards" });
+      }
+
+      const thirdViaDescriptor = await emitDescriptorInput({ action: "click-c", topic: "footer" });
+      if (!thirdViaDescriptor) {
+        await emitDirectInput({ action: "click-c", topic: "footer" });
+      }
+    } else if (interactionMode === "screenio-auto") {
+      await emitDirectInput({
+        action: "invoke",
+        topic: "bootstrap",
+        sourceSuffix: "/bootstrap",
+      });
+
+      dataEvents.length = 0;
+      rawDataEvents.length = 0;
+      controlEvents.length = 0;
+
+      const emitAutoInput = async ({ action, topic }) => {
+        const emittedViaCallback = await emitCallbackInput({ action, topic });
+        if (emittedViaCallback) return;
+        const emittedViaDescriptor = await emitDescriptorInput({ action, topic });
+        if (emittedViaDescriptor) return;
+        await emitDirectInput({ action, topic });
+      };
+
+      await emitAutoInput({ action: "click-a", topic: "hero" });
+      await emitAutoInput({ action: "click-b", topic: "cards" });
+      await emitAutoInput({ action: "click-c", topic: "footer" });
     } else {
       await emitDirectInput({ action: "click-a", topic: "hero" });
       await emitDirectInput({ action: "click-b", topic: "cards" });
@@ -890,13 +1085,13 @@ const runScenario = async ({
     const replayEvents = (dataEvents.length >= 3 ? dataEvents : rawDataEvents)
       .slice(0, 3)
       .map((entry) => entry.value);
-    const replayEventsSansExitlessEmpty = replayEvents.filter(
-      (event) => !isExitlessEmptyNudge(event),
+    const replayEventsSansSentinelEmpty = replayEvents.filter(
+      (event) => !(SENTINEL_BNAMES.has(String(event?._bname)) && event?._content === "empty_data"),
     );
     const effectiveReplayEvents =
-      assertMode === "default" && interactionMode === "screenio-callback"
-        ? replayEventsSansExitlessEmpty.length > 0
-          ? replayEventsSansExitlessEmpty
+      assertMode === "default" && interactionMode !== "direct-input"
+        ? replayEventsSansSentinelEmpty.length > 0
+          ? replayEventsSansSentinelEmpty
           : replayEvents
         : replayEvents;
 
