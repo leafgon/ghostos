@@ -20,7 +20,11 @@ import { doBottle, doUnbottle } from "../../datautils/bottling.js";
 const cachekeys = {
   TEMPLATE: "_html_template",
   RUNTIME_ELEMENT_REF: "_html_runtime_element_ref",
+  RUNTIME_INTERACTION_TOKENS: "_html_runtime_interaction_tokens",
 };
+
+const HTML_ELEMENTIO_DESCRIPTOR_SCHEMA = "leaf-screenio-elementio-v1";
+const DEFAULT_ELEMENTIO_PAYLOAD_MAX_BYTES = 64 * 1024;
 
 const HtmlRuntimeElementRefPolicy = Object.freeze({
   STABLE: "stable",
@@ -142,6 +146,106 @@ const initElementInterface = (_stream_cache) => {
       return makeRuntimeElementRef();
     }
     return getStableRuntimeElementRef();
+  };
+
+  const getRuntimeInteractionToken = (runtimeElementRef) => {
+    if (!runtimeElementRef || typeof runtimeElementRef !== "string") {
+      return makeRuntimeElementRef();
+    }
+
+    if (!_stream_cache || typeof _stream_cache !== "object") {
+      return makeRuntimeElementRef();
+    }
+
+    const runtimeInteractionTokens =
+      _stream_cache[cachekeys.RUNTIME_INTERACTION_TOKENS] ||
+      (_stream_cache[cachekeys.RUNTIME_INTERACTION_TOKENS] = {});
+    const cachedToken = runtimeInteractionTokens[runtimeElementRef];
+    if (typeof cachedToken === "string" && cachedToken.length > 0) {
+      return cachedToken;
+    }
+
+    const runtimeInteractionToken = makeRuntimeElementRef();
+    runtimeInteractionTokens[runtimeElementRef] = runtimeInteractionToken;
+    return runtimeInteractionToken;
+  };
+
+  const buildElementioInteractionSpec = (runtimeElementRef) => {
+    const targetRefnode = String(_stream_cache?.[ElemCacheKeyLUT.REFNODE] ?? "");
+    const routeKey = targetRefnode || String(runtimeElementRef ?? "");
+    const runtimeInteractionToken = getRuntimeInteractionToken(runtimeElementRef);
+    const baseLabel = {
+      source: "ghostos:leafelement/html",
+      refnode: targetRefnode,
+      routeKey,
+      nodeuuid: runtimeElementRef,
+      tag: runtimeElementRef,
+    };
+
+    return {
+      schemaVersion: HTML_ELEMENTIO_DESCRIPTOR_SCHEMA,
+      mode: "descriptor",
+      route: {
+        routeKey,
+        targetRefnode,
+        sourceNodeuuid: runtimeElementRef,
+      },
+      transport: {
+        kind: "iframe-postmessage",
+        eventType: "elementio",
+        iframeId: `iframe-${runtimeElementRef}`,
+      },
+      security: {
+        sessionToken: runtimeInteractionToken,
+        capabilityToken: runtimeInteractionToken,
+        maxPayloadBytes: DEFAULT_ELEMENTIO_PAYLOAD_MAX_BYTES,
+      },
+      envelope: {
+        bname: "elementio",
+        label: baseLabel,
+      },
+    };
+  };
+
+  const resolveElementioMessagePayload = (iframeMsg) => {
+    if (isBottle(iframeMsg) && iframeMsg?._bname === "elementio") {
+      return iframeMsg._content;
+    }
+
+    if (!iframeMsg || typeof iframeMsg !== "object") {
+      return iframeMsg;
+    }
+
+    if (iframeMsg?.kind === "leaf-elementio" && "payload" in iframeMsg) {
+      return iframeMsg.payload;
+    }
+
+    if (iframeMsg?.envelope?._bname === "elementio" && "payload" in iframeMsg) {
+      return iframeMsg.payload;
+    }
+
+    return iframeMsg;
+  };
+
+  const resolveElementioMessageLabel = (iframeMsg, interactionSpec) => {
+    const descriptorLabel =
+      interactionSpec && typeof interactionSpec === "object"
+        ? interactionSpec?.envelope?.label
+        : undefined;
+    const incomingLabel =
+      iframeMsg && typeof iframeMsg === "object" && iframeMsg._label ? iframeMsg._label : undefined;
+
+    if (
+      (!descriptorLabel || typeof descriptorLabel !== "object") &&
+      (!incomingLabel || typeof incomingLabel !== "object")
+    ) {
+      return {};
+    }
+
+    return {
+      ...(descriptorLabel && typeof descriptorLabel === "object" ? descriptorLabel : {}),
+      ...(incomingLabel && typeof incomingLabel === "object" ? incomingLabel : {}),
+    };
   };
 
   const stableRuntimeElementRef = getStableRuntimeElementRef();
@@ -407,6 +511,7 @@ const initElementInterface = (_stream_cache) => {
         } else if (_template_fn !== undefined) {
           const processed_html = _do_datalogic(_data_in, _template_fn);
           const runtimeElementRef = resolveRuntimeElementRef(_data_in);
+          const interactionSpec = buildElementioInteractionSpec(runtimeElementRef);
 
           const node_output = formatElementFlowdata(
             {
@@ -418,8 +523,14 @@ const initElementInterface = (_stream_cache) => {
                   //etaTree: lambdactrl.gos.etaTree,
                   innerhtml: processed_html, //Array.isArray(data_in) ? data_in : [data_in],
                   callback: (iframe_msg) => {
-                    elementioIngress$.next(doBottle("elementio", iframe_msg));
+                    const elementioPayload = resolveElementioMessagePayload(iframe_msg);
+                    const elementioLabel = resolveElementioMessageLabel(
+                      iframe_msg,
+                      interactionSpec,
+                    );
+                    elementioIngress$.next(doBottle("elementio", elementioPayload, elementioLabel));
                   },
+                  interactionSpec,
                   //margin: marginval ? marginval[0] : 1,
                   //fieldwidth: fieldwidthval ? fieldwidthval[0] : '25ch',
                   ..._stream_cache[ElemCacheKeyLUT.RTCONTEXT],

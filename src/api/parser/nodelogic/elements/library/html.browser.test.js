@@ -241,6 +241,19 @@ describe("html leafelement", () => {
       ctrlinput$.next({ _bname: "accio", _content: "ctrl_accio" });
       await wait(120);
 
+      const interactionSpec = outputs[0]?._content?.element?.componentdata?.interactionSpec;
+      expect(interactionSpec).toMatchObject({
+        schemaVersion: "leaf-screenio-elementio-v1",
+        mode: "descriptor",
+        route: {
+          targetRefnode: TEST_REFNODE,
+          routeKey: TEST_REFNODE,
+        },
+        envelope: {
+          bname: "elementio",
+        },
+      });
+
       const callback = outputs[0]?._content?.element?.componentdata?.callback;
       expect(typeof callback).toBe("function");
 
@@ -263,11 +276,67 @@ describe("html leafelement", () => {
         _content: {
           _bname: "hero.pick",
         },
+        _label: {
+          refnode: TEST_REFNODE,
+          routeKey: TEST_REFNODE,
+        },
       });
       expect(outputs[2]).toMatchObject({
         _bname: "elementio",
         _content: {
           _bname: "card.open",
+        },
+        _label: {
+          refnode: TEST_REFNODE,
+          routeKey: TEST_REFNODE,
+        },
+      });
+    } finally {
+      ctrlSub.unsubscribe();
+    }
+  });
+
+  it("normalizes descriptor-shaped iframe events through callback compatibility path", async () => {
+    const { output$obj, datainput$, ctrlinput$ } = initHtmlFlow();
+    const ctrlSub = output$obj._control._stream.subscribe(() => {});
+
+    try {
+      const outputs = [];
+      output$obj._stream.subscribe((value) => {
+        outputs.push(value);
+      });
+
+      datainput$.next(doBottle("menu", { topic: "hero" }));
+      ctrlinput$.next({ _bname: "accio", _content: "ctrl_accio" });
+      await wait(120);
+
+      const callback = outputs[0]?._content?.element?.componentdata?.callback;
+      const interactionSpec = outputs[0]?._content?.element?.componentdata?.interactionSpec;
+      expect(typeof callback).toBe("function");
+      expect(interactionSpec).toBeDefined();
+
+      const serializedInteractionSpec = JSON.parse(JSON.stringify(interactionSpec));
+      expect(serializedInteractionSpec?.schemaVersion).toBe("leaf-screenio-elementio-v1");
+
+      callback({
+        kind: "leaf-elementio",
+        payload: {
+          action: "kick",
+          topic: "hero",
+        },
+      });
+      await wait(80);
+
+      expect(outputs).toHaveLength(2);
+      expect(outputs[1]).toMatchObject({
+        _bname: "elementio",
+        _content: {
+          action: "kick",
+          topic: "hero",
+        },
+        _label: {
+          refnode: TEST_REFNODE,
+          routeKey: TEST_REFNODE,
         },
       });
     } finally {
